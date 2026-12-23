@@ -18,9 +18,89 @@
   var MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var MIN_CALL = 20;      // shortest shared gap worth showing, in minutes
   var MIN_HANG = 90;      // a gap this long is hangout-sized
-  var LOGO = '<svg viewBox="0 0 34 24" aria-hidden="true"><circle cx="11" cy="12" r="10" fill="#E8437A"/><circle cx="23" cy="12" r="10" fill="#7B5CFF"/><path d="M17 4a10 10 0 0 1 0 16a10 10 0 0 1 0-16z" fill="#3EE0A6"/></svg>';
 
   var S = { pass: null, me: null, data: null, tab: 'cal', view: 'month', week: null, month: null, day: null, busy: false, stay: false };
+
+  // ---------- colours: each player's colour, and the true mix where the two circles overlap ----------
+  var PRESET = { raspberry: '#E8437A', tangerine: '#FF8A3C', grape: '#7B5CFF', sky: '#2E9BFF', lime: '#8CCB2F', sunflower: '#F2B100' };
+  function isHex(c) { return /^#[0-9a-fA-F]{6}$/.test(c || ''); }
+  function hexOf(c) { return PRESET[c] || (isHex(c) ? c.toUpperCase() : PRESET.grape); }
+  function rgbOf(hex) { return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)]; }
+  function toHex(rgb) { return '#' + rgb.map(function (v) { v = Math.max(0, Math.min(255, Math.round(v))); return (v < 16 ? '0' : '') + v.toString(16); }).join('').toUpperCase(); }
+  // Paint mixes differently from light: yellow and blue make green, red and yellow make orange.
+  // So the two colours are mixed on the painter's colour wheel (red, yellow, blue), where the
+  // mix sits halfway between them. Opposite colours cancel toward gray, as real paint does.
+  var WHEEL = [[0, 0], [30, 60], [60, 120], [120, 180], [240, 240], [280, 300], [360, 360]];   // [screen hue, paint hue]
+  function turn(hue, from, to) {
+    for (var i = 0; i < WHEEL.length - 1; i++) {
+      var p = WHEEL[i], q = WHEEL[i + 1];
+      if (hue <= q[from]) return p[to] + (hue - p[from]) / (q[from] - p[from]) * (q[to] - p[to]);
+    }
+    return 0;
+  }
+  function rgb2hsv(c) {
+    var r = c[0] / 255, g = c[1] / 255, b = c[2] / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, hue = 0;
+    if (d) hue = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return [(hue * 60 + 360) % 360, mx ? d / mx : 0, mx];
+  }
+  function hsv2rgb(hue, sat, v) {
+    var c = v * sat, x = c * (1 - Math.abs((hue / 60) % 2 - 1)), m = v - c, k = Math.floor(hue / 60) % 6;
+    var t = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][k];
+    return [(t[0] + m) * 255, (t[1] + m) * 255, (t[2] + m) * 255];
+  }
+  function mixHex(a, b) {
+    var A = rgb2hsv(rgbOf(a)), B = rgb2hsv(rgbOf(b)), RAD = Math.PI / 180;
+    var ha = turn(A[0], 0, 1), hb = turn(B[0], 0, 1), d = Math.abs(ha - hb), plain = A[1] < 0.06 || B[1] < 0.06;
+    if (d > 180) d = 360 - d;
+    var wa = A[1] + 0.0001, wb = B[1] + 0.0001;                    // a grayer colour pulls the hue less
+    var x = wa * Math.cos(ha * RAD) + wb * Math.cos(hb * RAD), y = wa * Math.sin(ha * RAD) + wb * Math.sin(hb * RAD);
+    var hue = Math.abs(x) + Math.abs(y) < 1e-6 ? ha : (Math.atan2(y, x) / RAD + 360) % 360;
+    var keep = plain || d <= 120 ? 1 : Math.max(0, 1 - Math.pow((d - 120) / 60, 1.5));   // opposites lose their colour
+    return toHex(hsv2rgb(turn(hue, 1, 0), (A[1] + B[1]) / 2 * keep, (A[2] + B[2]) / 2 * (0.6 + 0.4 * keep)));
+  }
+  function onColor(hex) {
+    var c = rgbOf(hex).map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 0.3 ? '#1B1F4B' : '#FFFFFF';
+  }
+  function colorName(hex) {
+    var c = rgbOf(hex), mx = Math.max(c[0], c[1], c[2]), mn = Math.min(c[0], c[1], c[2]), l = (mx + mn) / 510, d = mx - mn, hue = 0;
+    var sat = d === 0 ? 0 : d / 255 / (1 - Math.abs(2 * l - 1));
+    if (d) hue = mx === c[0] ? ((c[1] - c[2]) / d) % 6 : mx === c[1] ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4;
+    hue = (hue * 60 + 360) % 360;
+    if (sat < 0.2) return l > 0.7 ? 'Cloud gray' : l > 0.38 ? 'Storm gray' : 'Midnight';
+    if (sat < 0.42) return hue < 70 || hue >= 345 ? 'Sandcastle' : hue < 200 ? 'Sage' : hue < 290 ? 'Stormy blue' : 'Dusty rose';
+    if (hue < 15 || hue >= 345) return l > 0.72 ? 'Bubblegum' : l > 0.55 ? 'Coral' : 'Cherry red';
+    if (hue < 40) return l < 0.4 ? 'Cocoa' : 'Sunset orange';
+    if (hue < 65) return 'Honey yellow';
+    if (hue < 95) return 'Lime zest';
+    if (hue < 140) return 'Leaf green';
+    if (hue < 175) return 'Mint';
+    if (hue < 200) return 'Sea glass';
+    if (hue < 250) return 'Sky blue';
+    if (hue < 290) return 'Galaxy purple';
+    if (hue < 325) return 'Orchid';
+    return 'Berry pink';
+  }
+  // The two-circle mark, drawn from the two players' colours.
+  function venn(c1, c2) {
+    var NS = 'http://www.w3.org/2000/svg', a = hexOf(c1), b = hexOf(c2), svg = document.createElementNS(NS, 'svg');
+    function el(tag, attrs) { var e = document.createElementNS(NS, tag); for (var k in attrs) e.setAttribute(k, attrs[k]); svg.appendChild(e); return e; }
+    svg.setAttribute('viewBox', '0 0 34 24'); svg.setAttribute('aria-hidden', 'true');
+    el('circle', { cx: 11, cy: 12, r: 10, fill: a });
+    el('circle', { cx: 23, cy: 12, r: 10, fill: b });
+    el('path', { d: 'M17 4a10 10 0 0 1 0 16a10 10 0 0 1 0-16z', fill: mixHex(a, b), 'class': 'lens' });
+    return svg;
+  }
+  function pairColors(over) {   // over: a colour being tried for the signed-in player, before saving
+    var m = S.data && S.data.members || [], c1 = (m[0] && m[0].color) || 'raspberry', c2 = (m[1] && m[1].color) || 'grape';
+    if (over && S.me === 1) c1 = over;
+    if (over && S.me === 2) c2 = over;
+    return [c1, c2];
+  }
+  function paintLogos(over) {
+    var pc = pairColors(over);
+    Array.prototype.forEach.call(document.querySelectorAll('.logo'), function (box) { box.textContent = ''; box.appendChild(venn(pc[0], pc[1])); });
+  }
 
   // ---------- small helpers ----------
   function store(k, v) {
@@ -38,6 +118,7 @@
       else if (k === 'text') el.textContent = attrs[k];
       else if (k === 'html') el.innerHTML = attrs[k];            // static, trusted strings only
       else if (k === 'css') { for (var p in attrs[k]) el.style.setProperty(p, attrs[k][p]); }
+      else if (k === 'data-color' && isHex(attrs[k])) { el.style.setProperty('--c', attrs[k]); el.style.setProperty('--on-c', onColor(attrs[k])); }
       else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), attrs[k]);
       else if (k === 'checked' || k === 'disabled' || k === 'required') el[k] = !!attrs[k];
       else if (k === 'value') el.value = attrs[k];
@@ -196,7 +277,7 @@
   }
 
   // ---------- screens: getting in ----------
-  function brand() { return h('div', { class: 'brand' }, h('span', { html: LOGO })); }
+  function brand() { var pc = pairColors(); return h('div', { class: 'brand' }, h('span', { class: 'logo' }, venn(pc[0], pc[1]))); }
   function passField(id, label, auto) {
     return h('div', { class: 'field' }, h('label', { for: id, text: label }),
       h('input', { id: id, type: 'password', autocomplete: auto, required: true, maxlength: 200, autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' }));
@@ -662,15 +743,34 @@
 
   function viewMore() {
     var me = member(S.me), o = other(), s = S.data.settings, err = h('p', { class: 'err', role: 'alert' });
-    var profile = h('form', { class: 'form', onsubmit: function (ev) {
+    var picked = me.color, mixBox = h('div', { class: 'mixcard', 'aria-live': 'polite' });
+    function showMix(animate) {
+      var pc = pairColors(picked), mixed = mixHex(hexOf(pc[0]), hexOf(pc[1])), big = h('span', { class: 'logo big' + (animate ? ' pop' : '') }, venn(pc[0], pc[1]));
+      mixBox.textContent = '';
+      add(mixBox, [big, h('span', { class: 'tx' }, h('small', { text: member(1).name + ' + ' + member(2).name + ' make' }),
+        h('b', {}, h('i', { class: 'mixdot', css: { background: mixed } }), colorName(mixed)))]);
+      paintLogos(picked);
+    }
+    var custom = h('input', { type: 'color', id: 'cc', 'aria-label': 'Any color', value: hexOf(me.color), oninput: function (ev) {
+      picked = ev.target.value.toUpperCase();
+      Array.prototype.forEach.call(profile.querySelectorAll('input[name="color"]'), function (c) { c.checked = false; });
+      customWrap.classList.add('on'); showMix(false);
+    } });
+    var customWrap = h('label', { class: 'anycolor' + (isHex(me.color) ? ' on' : '') }, custom, h('span', { text: 'Any color' }));
+    var profile = h('form', { class: 'form', onchange: function (ev) {
+      if (ev.target.name === 'color') { picked = ev.target.value; customWrap.classList.remove('on'); showMix(true); }
+      else if (ev.target.id === 'cc') showMix(true);
+    }, onsubmit: function (ev) {
       ev.preventDefault();
       var f = ev.target;
-      change('mushi_save_member', { p_slot: S.me, p_name: f.elements.nick.value, p_emoji: f.elements.emoji.value, p_color: f.elements.color.value }, 'Saved');
+      change('mushi_save_member', { p_slot: S.me, p_name: f.elements.nick.value, p_emoji: f.elements.emoji.value, p_color: picked }, 'Saved');
     } },
       h('div', { class: 'field' }, h('label', { for: 'nm', text: 'Code name' }), h('input', { id: 'nm', name: 'nick', type: 'text', maxlength: 20, required: true, value: me.name, autocomplete: 'off' })),
       h('div', { class: 'field' }, h('span', { class: 'lab', text: 'Your bug' }), chips('emoji', BUGS, me.emoji, 'emoji')),
-      h('div', { class: 'field' }, h('span', { class: 'lab', text: 'Your color' }), chips('color', COLORS, me.color, 'color')),
+      h('div', { class: 'field' }, h('span', { class: 'lab', text: 'Your color' }), chips('color', COLORS, me.color, 'color'), customWrap),
+      mixBox,
       h('button', { class: 'btn main', type: 'submit', text: 'Save changes' }));
+    showMix(false);
     var hours = h('form', { class: 'form', onsubmit: function (ev) {
       ev.preventDefault();
       var f = ev.target, v = { wk_start: mins(f.a.value), wk_end: mins(f.b.value), we_start: mins(f.c.value), we_end: mins(f.d.value) };

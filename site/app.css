@@ -319,3 +319,20 @@ ul.legend i.lb.half { width: 11px; }
 ul.legend i.lm { background: repeating-linear-gradient(45deg, var(--ink) 0 3px, var(--free) 3px 7px); }
 .lico { font-size: 13px; letter-spacing: -2px; margin-right: 2px; }
 .meet { opacity: .7; }
+
+/* Live two-colour mark and the mix preview */
+.logo { display: inline-block; line-height: 0; }
+.brand .logo svg { width: 46px; height: 32px; }
+.gate .brand .logo svg { width: 60px; height: 42px; }
+.logo.big svg { width: 108px; height: 76px; }
+.logo.pop .lens { animation: lens-pop .45s ease-out; transform-origin: 17px 12px; }
+@keyframes lens-pop { 0% { transform: scale(.4); opacity: .2; } 60% { transform: scale(1.18); } 100% { transform: scale(1); opacity: 1; } }
+.mixcard { display: flex; align-items: center; gap: 14px; background: var(--card); border: 2.5px solid var(--ink); border-radius: 20px; box-shadow: 4px 4px 0 var(--ink); padding: 12px 14px; }
+.mixcard .tx small { display: block; color: var(--soft); font-size: 14px; }
+.mixcard .tx b { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 800; line-height: 1.15; }
+.mixdot { width: 18px; height: 18px; border-radius: 50%; flex: none; box-shadow: 0 0 0 2px var(--ink); }
+.anycolor { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; margin-top: 4px; min-height: 48px; width: fit-content; padding: 2px 12px 2px 2px; border: 2px solid var(--hair); border-radius: 14px; background: var(--card); }
+.anycolor.on { border-color: var(--ink); box-shadow: 2px 2px 0 var(--ink); }
+.anycolor input[type="color"] { width: 44px; height: 44px; min-width: 44px; padding: 0; border: 0; border-radius: 10px; background: none; -webkit-appearance: none; appearance: none; }
+.anycolor input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.anycolor input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 10px; }

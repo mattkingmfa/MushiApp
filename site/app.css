@@ -300,3 +300,22 @@ ul.legend i.lb.half { width: 11px; }
 .shaderow .lab { font-weight: 700; font-size: 15px; color: var(--soft); margin-right: auto; }
 .swatch { width: 46px; height: 46px; border-radius: 12px; border: 2px solid var(--hair); padding: 0; }
 .swatch.on { border: 3px solid var(--ink); }
+
+/* Shading moved to a band behind the date, so stickers, dots and the free bar sit on a plain background */
+:root { --hA: #BDE6CF; --hB: #DCCBF5; }
+@media (prefers-color-scheme: dark) { :root { --hA: #2F6B52; --hB: #5B4696; } }
+.mcell, .mcell.hA, .mcell.hB { background: var(--card); overflow: hidden; }
+.mcell .n { align-self: stretch; margin: -4px -2px 3px; padding: 3px 0 2px; min-width: 0; font-size: 15px; line-height: 19px; }
+.mcell.today .n { background: none; color: inherit; border-radius: 0; }
+.mcell.hA .n { background: var(--hA); }
+.mcell.hB .n { background: var(--hB); }
+.mcell.today { border: 2.5px solid var(--ink); }
+.mcell.today .n { font-weight: 900; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 2px; }
+.mcell.past { opacity: .6; }
+.mcell .ico { font-size: 15px; line-height: 18px; min-height: 18px; }
+.whodot { width: 11px; height: 11px; }
+.mcell .foot { gap: 4px; min-height: 13px; }
+.fbar { height: 8px; margin-top: 3px; }
+ul.legend i.lm { background: repeating-linear-gradient(45deg, var(--ink) 0 3px, var(--free) 3px 7px); }
+.lico { font-size: 13px; letter-spacing: -2px; margin-right: 2px; }
+.meet { opacity: .7; }

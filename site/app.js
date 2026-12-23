@@ -638,7 +638,9 @@
         h('li', {}, h('i', { class: month ? 'lb' : 'f' }), month ? 'Both free: hangout' : 'Both free'),
         month ? h('li', {}, h('i', { class: 'lb half' }), 'Both free: call') : null,
         h('li', {}, h('i', { 'data-color': me.color }), 'You’re busy'),
-        h('li', {}, h('i', { 'data-color': o.color }), o.name + ' is busy')),
+        h('li', {}, h('i', { 'data-color': o.color }), o.name + ' is busy'),
+        month ? h('li', {}, h('span', { class: 'lico', text: '⭐📞', 'aria-hidden': 'true' }), 'Planned meetup or call')
+              : h('li', {}, h('i', { class: 'lm' }), 'Planned call or meetup')),
       h('p', { class: 'note center', text: 'Tap a day to see times and ask for a call or meetup.' }),
       h('div', { class: 'actions' },
         h('button', { class: 'btn main', type: 'button', onclick: function () { editBlock(null); }, text: 'Add a busy time' }),

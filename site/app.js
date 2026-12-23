@@ -261,7 +261,7 @@
   }
   function boot() {
     app.textContent = ''; app.appendChild(h('p', { class: 'boot', text: 'Loading…' }));
-    if (!CFG.url || !CFG.key) { gate('error', 'This copy of Mushi is missing its settings.'); return; }
+    if (!CFG.url || !CFG.key) { gate('error', 'This copy of the calendar is missing its settings.'); return; }
     var saved = store('pass');
     if (saved) {
       api('mushi_load', { p_pass: saved }).then(function (j) {

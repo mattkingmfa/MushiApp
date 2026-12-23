@@ -285,10 +285,10 @@
       h('header', { class: 'top' }, brand(),
         h('button', { class: 'me', type: 'button', 'data-color': me.color, 'aria-label': 'You are ' + me.name + '. Open settings.', onclick: function () { go('more'); } },
           h('span', { text: me.emoji }), h('span', { text: me.name }))),
-      body,
       h('nav', { class: 'tabs', 'aria-label': 'Sections' }, [['week', '🗓️', 'Week'], ['mine', '✏️', 'My times'], ['count', '⏳', 'Countdowns'], ['more', '⚙️', 'Settings']].map(function (t) {
         return h('button', { type: 'button', 'aria-current': S.tab === t[0] ? 'page' : null, onclick: function () { go(t[0]); } }, h('span', { text: t[1], 'aria-hidden': 'true' }), t[2]);
-      }))
+      })),
+      body
     ]);
     window.scrollTo(0, y);
   }

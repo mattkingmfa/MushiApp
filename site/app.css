@@ -149,3 +149,45 @@ button.item:active { border-color: var(--ink); }
 .dlg h2 { font-size: 21px; font-weight: 800; margin-bottom: 12px; }
 .toast { position: fixed; left: 50%; bottom: calc(76px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--paper); border-radius: 999px; padding: 10px 18px; font-weight: 700; opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 20; width: max-content; max-width: calc(100% - 32px); text-align: center; }
 .toast.on { opacity: 1; }
+
+/* Bars across the top */
+.brand svg { width: 46px; height: 32px; }
+.bars { display: flex; flex-direction: column; gap: 8px; }
+.bar { display: flex; align-items: center; gap: 6px; background: var(--card); border: 1.5px solid var(--hair); border-radius: 14px; padding: 4px 8px 4px 4px; min-height: 54px; }
+.barmain { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; background: none; border: 0; padding: 4px 4px; text-align: left; min-height: 44px; border-radius: 10px; }
+.bar .ic { font-size: 20px; width: 30px; text-align: center; flex: none; }
+.bar .tx { flex: 1; min-width: 0; }
+.bar .tx b { display: block; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar .tx small { display: block; color: var(--soft); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar .big { font-size: 17px; font-weight: 800; white-space: nowrap; padding-right: 6px; }
+.bar .btn { min-height: 40px; padding: 6px 12px; flex: none; }
+.link.small { align-self: flex-start; font-size: 14px; min-height: 36px; padding: 2px 4px; color: var(--soft); }
+.next .when { font-size: 30px; }
+
+/* Month / week switch and month grid */
+.viewpick { display: grid; grid-template-columns: 1fr 1fr; border: 2px solid var(--ink); border-radius: 12px; overflow: hidden; }
+.viewpick button { border: 0; background: var(--card); min-height: 40px; font-weight: 700; }
+.viewpick button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.month { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.dow { text-align: center; font-size: 12px; font-weight: 700; color: var(--soft); }
+.mcell { position: relative; min-height: 56px; border-radius: 10px; border: 1.5px solid var(--hair); background: var(--card); padding: 3px 2px; display: flex; flex-direction: column; align-items: center; min-width: 0; }
+.mcell .n { font-weight: 800; font-size: 15px; line-height: 20px; min-width: 22px; text-align: center; }
+.mcell.f1 { background: var(--free-wash); border-color: var(--free); }
+.mcell.f2 { background: var(--free); border-color: var(--free); color: #06311F; }
+.mcell.past { opacity: .45; }
+.mcell.today .n { background: var(--ink); color: var(--paper); border-radius: 999px; }
+.mcell.sel { border: 2.5px solid var(--ink); }
+.mcell .mk { font-size: 12px; line-height: 13px; min-height: 13px; }
+.tags { display: flex; gap: 2px; justify-content: center; margin-top: auto; min-height: 14px; }
+.tag { background: var(--c); color: var(--on-c); font-size: 10px; font-weight: 800; line-height: 14px; min-width: 14px; border-radius: 4px; text-align: center; padding: 0 2px; }
+.meet { position: absolute; left: 0; right: 0; background: repeating-linear-gradient(45deg, var(--ink) 0 3px, transparent 3px 7px); opacity: .55; }
+.legend i.f1 { background: var(--free-wash); border: 1px solid var(--free); }
+.legend i.lt { background: var(--ink); color: var(--paper); font-style: normal; font-size: 10px; font-weight: 800; display: grid; place-items: center; }
+
+/* Requests */
+.card { background: var(--card); border: 1.5px solid var(--hair); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.cardwhen { font-size: 19px; font-weight: 800; }
+.tabs button { position: relative; }
+.badge { position: absolute; top: 2px; left: calc(50% + 8px); background: var(--warn); color: #fff; font-style: normal; font-size: 11px; font-weight: 800; min-width: 18px; height: 18px; border-radius: 9px; display: grid; place-items: center; padding: 0 4px; }
+@media (prefers-color-scheme: dark) { .badge { color: #14173A; } }
+.field textarea { border: 2px solid var(--ink); background: var(--card); color: inherit; border-radius: 12px; padding: 10px 12px; width: 100%; font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; resize: vertical; }

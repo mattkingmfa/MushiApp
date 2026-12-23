@@ -306,7 +306,7 @@
     var o = other(), err = h('p', { class: 'err', role: 'alert' }), warned = false;
     var kind = r ? r.kind : (e - s >= MIN_HANG ? 'meetup' : 'call');
     if (!r) e = Math.min(e, s + (kind === 'call' ? 30 : 180));
-    openDlg(r ? 'Suggest another time' : 'Request a call or meetup', h('form', { class: 'form', onchange: function () { warned = false; err.textContent = ''; }, onsubmit: function (ev) {
+    openDlg(r ? 'Suggest another time' : 'Ask ' + o.name, h('form', { class: 'form', onchange: function () { warned = false; err.textContent = ''; }, onsubmit: function (ev) {
       ev.preventDefault();
       var f = ev.target, day = f.elements.day.value, a = mins(f.elements.s.value), b = mins(f.elements.e.value), k = f.elements.kind.value;
       if (!day || day < ymd(today())) { err.textContent = 'Pick today or a later day.'; return; }
@@ -323,14 +323,14 @@
       h('div', { class: 'two' }, timeField('s', 'From', s), timeField('e', 'Until', e)),
       h('p', { class: 'note', text: o.name + ' sees this the next time they open the app, and can agree or suggest another time.' }),
       err,
-      h('button', { class: 'btn main wide', type: 'submit', text: r ? 'Send new time' : 'Send request' }),
+      h('button', { class: 'btn main wide', type: 'submit', text: r ? 'Send new time' : 'Send to ' + o.name }),
       h('button', { class: 'btn quiet wide', type: 'button', onclick: closeDlg, text: 'Cancel' })));
   }
   // The buttons that fit a request's state, from this player's side.
   function reqButtons(r) {
     var d = parse(r.day);
     if (r.status === 'pending' && r.proposed_by !== S.me) return [
-      h('button', { class: 'btn main', type: 'button', onclick: function () { act(r, 'agree', null, 'Agreed'); }, text: 'Agree' }),
+      h('button', { class: 'btn main', type: 'button', onclick: function () { act(r, 'agree', null, '🎉 It’s a plan!'); }, text: 'Agree' }),
       h('button', { class: 'btn', type: 'button', onclick: function () { requestDlg(d, r.start_min, r.end_min, r); }, text: 'Another time' }),
       h('button', { class: 'btn quiet', type: 'button', onclick: function () { act(r, 'decline', null, 'Answer sent'); }, text: 'Can’t' })];
     if (r.status === 'pending') return [h('button', { class: 'btn quiet', type: 'button', onclick: function () { act(r, 'cancel', null, 'Cancelled'); }, text: 'Cancel request' })];
@@ -408,7 +408,7 @@
     } else if (nf) {
       var rel = ymd(nf.d) === tKey ? 'Today' : ymd(nf.d) === ymd(addDays(t, 1)) ? 'Tomorrow' : shortDate(nf.d);
       out.push(bar('🟢', 'Next both free', rel + ', ' + span(nf.s, nf.e),
-        h('button', { class: 'btn main', type: 'button', onclick: function () { requestDlg(nf.d, nf.s, nf.e); }, text: 'Request' }), function () { showDay(nf.d); }, 'tone-free'));
+        h('button', { class: 'btn main', type: 'button', onclick: function () { requestDlg(nf.d, nf.s, nf.e); }, text: 'Ask' }), function () { showDay(nf.d); }, 'tone-free'));
     } else {
       out.push(bar('🌙', 'No shared free time in the next 4 weeks', 'Check the free hours in Settings.'));
     }
@@ -450,8 +450,8 @@
         h('span', { class: 'n', text: String(i) }),
         h('span', { class: 'ico', text: icons, 'aria-hidden': 'true' }),
         h('span', { class: 'foot' },
-          h('i', { class: 'who' + (mine.length ? '' : ' none'), 'data-color': me.color }),
-          h('i', { class: 'who' + (theirs.length ? '' : ' none'), 'data-color': o.color }),
+          h('i', { class: 'whodot' + (mine.length ? '' : ' none'), 'data-color': me.color }),
+          h('i', { class: 'whodot' + (theirs.length ? '' : ' none'), 'data-color': o.color }),
           homeTags(d))));
     })(new Date(y, m, i));
     return h('div', { class: 'month' }, cells);
@@ -480,38 +480,102 @@
     return h('div', { class: 'week' }, cols);
   }
 
-  // Pop-up for one day: everything about it in one place.
-  function dayDlg() {
-    var o = other(), tKey = ymd(today()), sel = parse(S.day), past = S.day < tKey;
-    var selFree = freeOn(sel, fromNow(S.day)), items = [], homes = [], plans;
-    [S.me, o.slot].forEach(function (slot) {
-      var m = member(slot), hm = homeOn(slot, sel);
-      if (hm) homes.push(h('li', {}, h('div', { class: 'item' }, h('span', { class: 'dot', 'data-color': m.color, text: '🏠' }),
-        h('span', { class: 'tx' }, h('b', { text: 'Night at ' + hm.label + '’s' }), h('small', { text: slot === S.me ? 'You' : m.name })),
-        slot === S.me && !past ? h('button', { class: 'btn quiet', type: 'button', onclick: function () { flipHome(S.day); }, text: 'Switch' }) : null)));
-      blocksOn(slot, sel, true).forEach(function (x) {
-        var inner = [h('span', { class: 'dot', 'data-color': m.color, text: x.b.emoji || m.emoji }),
-          h('span', { class: 'tx' }, h('b', { text: (x.b.label || 'Busy') }), h('small', { text: (slot === S.me ? 'You' : m.name) + ', ' + timeText(x.b) + (x.skipped ? ', not happening this day' : '') })),
-          slot === S.me ? h('span', { class: 'chev', text: 'Change', 'aria-hidden': 'true' }) : null];
-        items.push(h('li', {}, slot === S.me
-          ? h('button', { type: 'button', class: 'item' + (x.skipped ? ' skipped' : ''), onclick: function () { blockMenu(x.b, S.day, x.skipped); } }, inner)
-          : h('div', { class: 'item' + (x.skipped ? ' skipped' : '') }, inner)));
-      });
+  // Pop-up for one day. Top: the answer ("are we both free?") and the times to ask for.
+  // Below: the day drawn side by side, you on the left, your friend on the right.
+  function hourLabel(m) { var hh = Math.floor(m / 60) % 24; return ((hh + 11) % 12 + 1) + (hh < 12 ? ' AM' : ' PM'); }
+  function dayTimeline(sel, free, plans) {
+    var me = member(S.me), o = other(), w = windowFor(sel), H = 46;
+    var t0 = Math.floor(w[0] / 60) * 60, t1 = Math.ceil(w[1] / 60) * 60, m;
+    function px(mins) { return Math.round(mins / 60 * H) + 'px'; }
+    function top(mm) { return px(Math.max(t0, Math.min(t1, mm)) - t0); }
+    function tall(a, b) { return px(Math.min(t1, b) - Math.max(t0, a)); }
+    var hours = h('div', { class: 'tl-hours', 'aria-hidden': 'true' }), under = h('div', { class: 'tl-under' });
+    for (m = t0; m <= t1; m += 60) {
+      hours.appendChild(h('span', { css: { top: top(m) }, text: hourLabel(m) }));
+      under.appendChild(h('div', { class: 'tl-line', css: { top: top(m) } }));
+    }
+    if (w[0] > t0) under.appendChild(h('div', { class: 'tl-off', css: { top: top(t0), height: tall(t0, w[0]) } }));
+    if (w[1] < t1) under.appendChild(h('div', { class: 'tl-off', css: { top: top(w[1]), height: tall(w[1], t1) } }));
+    free.forEach(function (f) {
+      var big = f[1] - f[0] >= 40;
+      under.appendChild(h('button', { type: 'button', class: 'tl-free', css: { top: top(f[0]), height: tall(f[0], f[1]) },
+        'aria-label': 'Both free ' + span(f[0], f[1]) + '. Ask ' + o.name + '.', onclick: function () { requestDlg(sel, f[0], f[1]); } },
+        big ? h('span', { text: '✨ Both free, tap to ask' }) : null));
     });
-    plans = reqs().filter(function (r) { return r.day === S.day && (r.status === 'pending' || r.status === 'agreed'); });
+    plans.forEach(function (r) {
+      under.appendChild(h('div', { class: 'tl-plan' + (r.status === 'agreed' ? '' : ' wait'), css: { top: top(r.start_min), height: tall(r.start_min, r.end_min) } },
+        h('span', { text: (r.status === 'agreed' ? (r.kind === 'call' ? '📞 ' : '⭐ ') : '⏳ ') + kindWord(r) })));
+    });
+    if (ymd(sel) === ymd(today()) && nowMin() > t0 && nowMin() < t1) under.appendChild(h('div', { class: 'tl-now', css: { top: top(nowMin()) }, 'aria-hidden': 'true' }));
+    function lane(slot) {
+      var mm = member(slot), mine = slot === S.me, el = h('div', { class: 'tl-lane' }), placed = [];
+      var list = blocksOn(slot, sel, true).filter(function (x) { return x.e > t0 && x.s < t1; });
+      list.forEach(function (x) {            // side-by-side columns when two things overlap
+        var c = 0;
+        while (placed.some(function (p) { return p.c === c && p.s < x.e && x.s < p.e; })) c++;
+        x.c = c; placed.push(x);
+      });
+      var cols = placed.reduce(function (n, p) { return Math.max(n, p.c + 1); }, 1);
+      list.forEach(function (x) {
+        var roomy = Math.min(t1, x.e) - Math.max(t0, x.s) >= 55;
+        var label = (mine ? 'You' : mm.name) + ': ' + (x.b.label || 'busy') + ', ' + timeText(x.b) + (x.skipped ? ', not happening this day' : '');
+        el.appendChild(h(mine ? 'button' : 'div', { type: mine ? 'button' : null, class: 'tl-b' + (x.skipped ? ' skipped' : ''), 'data-color': mm.color, 'aria-label': label,
+          css: { top: top(x.s), height: tall(x.s, x.e), left: (x.c / cols * 100) + '%', width: 'calc(' + (100 / cols) + '% - 2px)' },
+          onclick: mine ? function () { blockMenu(x.b, S.day, x.skipped); } : null },
+          h('b', { text: (x.b.emoji ? x.b.emoji + ' ' : '') + (x.b.label || 'Busy') }), roomy ? h('small', { text: timeText(x.b) }) : null));
+      });
+      return el;
+    }
+    return h('div', { class: 'tlbox' },
+      h('div', { class: 'lanehead' }, h('span', {}),
+        h('span', { class: 'lh', 'data-color': me.color, text: me.emoji + ' You' }),
+        h('span', { class: 'lh', 'data-color': o.color, text: o.emoji + ' ' + o.name })),
+      h('div', { class: 'tl', css: { height: px(t1 - t0) } }, hours, under, lane(S.me), lane(o.slot)));
+  }
+
+  function dayDlg() {
+    var me = member(S.me), o = other(), tKey = ymd(today()), sel = parse(S.day), past = S.day < tKey, isToday = S.day === tKey;
+    var free = past ? [] : freeOn(sel, fromNow(S.day)), best = 0, chips = [], verdict, nf;
+    free.forEach(function (f) { best = Math.max(best, f[1] - f[0]); });
+    var plans = reqs().filter(function (r) { return r.day === S.day && (r.status === 'pending' || r.status === 'agreed'); });
+    function step(n) { var d = addDays(sel, n); S.day = ymd(d); S.week = sunday(d); S.month = new Date(d.getFullYear(), d.getMonth(), 1); S.stay = true; render(); }
+
+    [S.me, o.slot].forEach(function (slot) {
+      var hm = homeOn(slot, sel), m = member(slot);
+      if (!hm) return;
+      chips.push(h('span', { class: 'chip', 'data-color': m.color }, h('i', { class: 'whodot' }), '🏠 ' + (slot === S.me ? '' : m.name + ': ') + hm.label + '’s tonight',
+        slot === S.me && !past ? h('button', { class: 'chipbtn', type: 'button', onclick: function () { flipHome(S.day); }, text: 'switch' }) : null));
+    });
+    (S.data.events || []).forEach(function (e) { if (e.day === S.day) chips.push(h('span', { class: 'chip' }, (e.emoji || '⭐') + ' ' + e.title)); });
+
+    if (past) verdict = h('div', { class: 'verdict' }, h('span', { class: 'em', text: '🌙' }), h('span', {}, h('b', { text: 'This day is over' })));
+    else if (best >= MIN_CALL) verdict = h('div', { class: 'verdict yes' }, h('span', { class: 'em', text: best >= MIN_HANG ? '🎉' : '📞' }),
+      h('span', {}, h('b', { text: best >= MIN_HANG ? 'You’re both free!' : 'Time for a quick call' }), h('small', { text: 'Pick a time to ask ' + o.name + '.' })));
+    else {
+      nf = nextFree();
+      verdict = h('div', { class: 'verdict' }, h('span', { class: 'em', text: '😴' }),
+        h('span', {}, h('b', { text: 'No time you’re both free' }),
+          nf ? h('button', { class: 'link', type: 'button', onclick: function () { S.day = ymd(nf.d); S.week = sunday(nf.d); S.month = new Date(nf.d.getFullYear(), nf.d.getMonth(), 1); render(); }, text: 'Jump to ' + (ymd(nf.d) === tKey ? 'today' : shortDate(nf.d)) }) : null));
+    }
+
     S.stay = true;
-    openDlg(longDate(sel), h('div', { class: 'panel' },
-      plans.length ? [h('h3', { text: 'Plans' }), h('ul', { class: 'list' }, plans.map(reqCard))] : null,
-      h('h3', { text: 'Both free' }),
-      selFree.length && !past ? h('ul', { class: 'list' }, selFree.map(function (f) {
-        return h('li', {}, h('div', { class: 'item free' }, h('span', { class: 'tx' }, h('b', { text: span(f[0], f[1]) }), h('small', { text: dur(f[1] - f[0]) + ', ' + sizeWord(f[1] - f[0]) })),
-          h('button', { class: 'btn', type: 'button', onclick: function () { requestDlg(sel, f[0], f[1]); }, text: 'Request' })));
-      })) : h('p', { class: 'empty', text: past ? 'This day is over.' : 'No time when you are both free.' }),
-      h('h3', { text: 'Busy' }),
-      items.length ? h('ul', { class: 'list' }, items) : h('p', { class: 'empty', text: 'Nothing on this day.' }),
-      homes.length ? [h('h3', { text: 'Home' }), h('ul', { class: 'list' }, homes)] : null,
-      past ? null : h('button', { class: 'btn wide', type: 'button', onclick: function () { editBlock(null, S.day); }, text: 'Add a busy time on this day' }),
-      h('button', { class: 'btn main wide', type: 'button', onclick: closeDlg, text: 'Done' })));
+    openDlg(h('div', { class: 'dayhead' },
+      h('button', { class: 'btn round', type: 'button', 'aria-label': 'Day before', onclick: function () { step(-1); }, text: '‹' }),
+      h('h2', { class: 'daytitle' }, h('span', { class: 'dw', text: isToday ? 'Today' : WDL[sel.getDay()] }), h('span', { class: 'dd', text: (isToday ? WD[sel.getDay()] + ', ' : '') + MO[sel.getMonth()] + ' ' + sel.getDate() })),
+      h('button', { class: 'btn round', type: 'button', 'aria-label': 'Day after', onclick: function () { step(1); }, text: '›' })),
+      h('div', { class: 'panel' },
+        verdict,
+        chips.length ? h('div', { class: 'chiprow' }, chips) : null,
+        plans.length ? h('ul', { class: 'list' }, plans.map(reqCard)) : null,
+        free.length ? h('ul', { class: 'list' }, free.map(function (f) {
+          return h('li', {}, h('div', { class: 'item free' }, h('span', { class: 'tx' }, h('b', { class: 'ftime', text: span(f[0], f[1]) }), h('small', { text: dur(f[1] - f[0]) + ', ' + sizeWord(f[1] - f[0]) })),
+            h('button', { class: 'btn main', type: 'button', onclick: function () { requestDlg(sel, f[0], f[1]); }, text: 'Ask ' + o.name })));
+        })) : null,
+        h('h3', { text: 'The day, side by side' }),
+        dayTimeline(sel, free, plans),
+        h('p', { class: 'note center', text: 'Tap one of yours to change it.' }),
+        past ? null : h('button', { class: 'btn wide', type: 'button', onclick: function () { editBlock(null, S.day); }, text: 'Add a busy time on this day' }),
+        h('button', { class: 'btn main wide', type: 'button', onclick: closeDlg, text: 'Done' })));
   }
 
   function blockRow(b, m, mine) {
@@ -580,7 +644,7 @@
       h('p', { class: 'note center', text: 'Tap a day to see times and ask for a call or meetup.' }),
       h('div', { class: 'actions' },
         h('button', { class: 'btn main', type: 'button', onclick: function () { editBlock(null); }, text: 'Add a busy time' }),
-        h('button', { class: 'btn main', type: 'button', onclick: ask, text: 'Request a meetup' })),
+        h('button', { class: 'btn main', type: 'button', onclick: ask, text: 'Ask for a meetup' })),
 
       h('h2', { text: 'Coming up' }),
       waiting.length + agreed.length ? h('ul', { class: 'list' }, agreed.concat(waiting).map(reqCard)) : null,
@@ -635,20 +699,21 @@
 
   // Set-up tools for a grown-up. Not linked from anywhere: open the page with #tools on the end.
   function viewTools() {
-    var me = member(S.me), o = other();
-    var count = S.data.blocks.filter(function (b) { return b.slot === S.me; }).length;
+    function has(slot) { return S.data.blocks.some(function (b) { return b.slot === slot; }) || !!member(slot).home; }
     return h('main', { class: 'panel' },
       h('button', { class: 'btn wide', type: 'button', onclick: function () { go('cal'); }, text: '← Back to the calendar' }),
       h('h2', { text: 'Set-up tools' }),
-      h('p', { class: 'note', text: 'You are signed in as ' + me.name + '.' }),
       h('button', { class: 'btn wide', type: 'button', onclick: importDlg, text: 'Paste a schedule code' }),
-      count || me.home ? h('button', { class: 'btn wide', type: 'button', onclick: moveDlg, text: 'Move my busy times to ' + o.name }) : null);
+      [1, 2].map(function (n) {
+        var from = member(n), to = member(3 - n);
+        return has(n) ? h('button', { class: 'btn wide', type: 'button', onclick: function () { moveDlg(n); }, text: 'Move ' + from.name + '’s busy times to ' + to.name }) : null;
+      }));
   }
 
   // ---------- moving a schedule that landed on the wrong player ----------
-  function moveDlg() {
-    var me = member(S.me), o = other(), err = h('p', { class: 'err', role: 'alert' });
-    var list = S.data.blocks.filter(function (b) { return b.slot === S.me; });
+  function moveDlg(fromSlot) {
+    var me = member(fromSlot), o = member(3 - fromSlot), err = h('p', { class: 'err', role: 'alert' });
+    var list = S.data.blocks.filter(function (b) { return b.slot === fromSlot; });
     var btn = h('button', { class: 'btn main wide', type: 'button', text: 'Move them to ' + o.name, onclick: function () {
       var i = 0;
       function call(fn, args) {
@@ -664,11 +729,11 @@
       btn.disabled = true; err.textContent = 'Moving…'; S.busy = true;
       next().then(function () {
         if (!me.home) return null;
-        return call('mushi_save_home', { p_slot: o.slot, p_home: me.home }).then(function () { return call('mushi_save_home', { p_slot: S.me, p_home: null }); });
+        return call('mushi_save_home', { p_slot: o.slot, p_home: me.home }).then(function () { return call('mushi_save_home', { p_slot: fromSlot, p_home: null }); });
       }).then(function () { S.busy = false; closeDlg(); render(); toast('Moved to ' + o.name); },
         function () { S.busy = false; btn.disabled = false; err.textContent = 'It stopped part way. Close this and check, then try again.'; });
     } });
-    openDlg('Move my busy times', h('div', { class: 'form' },
+    openDlg('Move busy times', h('div', { class: 'form' },
       h('p', { text: 'This moves ' + list.length + ' busy time' + (list.length === 1 ? '' : 's') + (me.home ? ' and the home pattern' : '') + ' from ' + me.name + ' to ' + o.name + '. Use it when a schedule was added to the wrong player.' }),
       me.home && o.home ? h('p', { class: 'note', text: o.name + ' already has a home pattern. It will be replaced.' }) : null,
       err, btn, h('button', { class: 'btn quiet wide', type: 'button', onclick: closeDlg, text: 'Cancel' })));
@@ -743,7 +808,7 @@
   }
   function openDlg(title, body) {
     dlg.textContent = '';
-    add(dlg, [h('h2', { text: title }), body]);
+    add(dlg, [typeof title === 'string' ? h('h2', { text: title }) : title, body]);
     if (!dlg.open) { if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', ''); }
   }
   function hideDlg() { if (dlg.open && dlg.close) dlg.close(); else dlg.removeAttribute('open'); }

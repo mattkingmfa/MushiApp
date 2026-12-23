@@ -191,3 +191,33 @@ button.item:active { border-color: var(--ink); }
 .badge { position: absolute; top: 2px; left: calc(50% + 8px); background: var(--warn); color: #fff; font-style: normal; font-size: 11px; font-weight: 800; min-width: 18px; height: 18px; border-radius: 9px; display: grid; place-items: center; padding: 0 4px; }
 @media (prefers-color-scheme: dark) { .badge { color: #14173A; } }
 .field textarea { border: 2px solid var(--ink); background: var(--card); color: inherit; border-radius: 12px; padding: 10px 12px; width: 100%; font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; resize: vertical; }
+
+/* One-page layout */
+.me { max-width: 72%; }
+.panel > h2 { margin-top: 8px; }
+.calhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.calhead h2 { font-size: 23px; font-weight: 800; }
+.calhead .viewpick { flex: none; }
+.calhead .viewpick button { padding: 0 14px; min-height: 38px; }
+.calnav { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; }
+.calnav .btn { padding: 8px 10px; font-size: 15px; }
+.dow { font-size: 12px; }
+.mcell { min-height: 66px; padding: 4px 2px 4px; gap: 1px; }
+.mcell .ico { font-size: 14px; line-height: 17px; min-height: 17px; max-width: 100%; overflow: hidden; white-space: nowrap; }
+.mcell .foot { margin-top: auto; display: flex; align-items: center; justify-content: center; gap: 3px; min-height: 14px; }
+.who { width: 9px; height: 9px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px rgba(10, 12, 40, .35); flex: none; }
+.who.none { visibility: hidden; }
+.mcell:active { border-color: var(--ink); }
+ul.legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 14px; color: var(--soft); }
+ul.legend li { display: inline-flex; align-items: center; gap: 6px; }
+.note.center { text-align: center; }
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.actions .btn { padding: 10px 6px; }
+.chev { color: var(--soft); font-size: 13px; font-weight: 700; flex: none; }
+.bar.tone-free { border-left: 6px solid var(--free); }
+.bar.tone-meet { border-left: 6px solid var(--ink); }
+.bar.tone-ask { border-left: 6px solid var(--warn); }
+.col .hd { font-size: 11px; }
+.dlg .panel > h3 { margin-top: 2px; }
+
+.bar .tx small { white-space: normal; }

@@ -20,7 +20,7 @@
   var MIN_HANG = 90;      // a gap this long is hangout-sized
   var LOGO = '<svg viewBox="0 0 34 24" aria-hidden="true"><circle cx="11" cy="12" r="10" fill="#E8437A"/><circle cx="23" cy="12" r="10" fill="#7B5CFF"/><path d="M17 4a10 10 0 0 1 0 16a10 10 0 0 1 0-16z" fill="#3EE0A6"/></svg>';
 
-  var S = { pass: null, me: null, data: null, tab: 'cal', view: 'month', week: null, month: null, day: null, busy: false };
+  var S = { pass: null, me: null, data: null, tab: 'cal', view: 'month', week: null, month: null, day: null, busy: false, stay: false };
 
   // ---------- small helpers ----------
   function store(k, v) {
@@ -313,7 +313,7 @@
       if (a == null || b == null || b <= a) { err.textContent = 'The end time needs to be after the start time.'; return; }
       if (!warned && !insideFree(day, a, b)) { warned = true; err.textContent = 'One of you looks busy then. Tap again to send it anyway.'; return; }
       var body = { kind: k, day: day, start_min: a, end_min: b };
-      closeDlg();
+      hideDlg();
       if (r) act(r, 'counter', body, 'Sent to ' + o.name); else change('mushi_request_send', { p_slot: S.me, p_req: body }, 'Sent to ' + o.name);
     } },
       h('div', { class: 'seg', role: 'group', 'aria-label': 'What kind' },
@@ -352,54 +352,38 @@
       h('div', { class: 'row' }, reqButtons(r))));
   }
 
-  // ---------- screens: main ----------
+  // ---------- screens: main (one page, like a wall calendar; details open in a pop-up) ----------
   function render() {
     if (!S.data) return;
     if (!S.me) { who(); return; }
-    var me = member(S.me), body, n = badgeCount();
-    if (S.tab === 'mine') body = viewMine();
-    else if (S.tab === 'ask') body = viewAsk();
-    else if (S.tab === 'more') body = viewMore();
-    else body = viewCal();
-    var y = window.scrollY;
+    var me = member(S.me), y = window.scrollY;
     app.textContent = '';
     add(app, [
       h('header', { class: 'top' }, brand(),
-        h('button', { class: 'me', type: 'button', 'data-color': me.color, 'aria-label': 'You are ' + me.name + '. Open settings.', onclick: function () { go('more'); } },
-          h('span', { text: me.emoji }), h('span', { text: me.name }))),
-      h('nav', { class: 'tabs', 'aria-label': 'Sections' }, [['cal', '🗓️', 'Calendar'], ['mine', '✏️', 'My times'], ['ask', '💌', 'Requests'], ['more', '⚙️', 'Settings']].map(function (t) {
-        return h('button', { type: 'button', 'aria-current': S.tab === t[0] ? 'page' : null, onclick: function () { go(t[0]); } },
-          h('span', { text: t[1], 'aria-hidden': 'true' }), t[2],
-          t[0] === 'ask' && n ? h('i', { class: 'badge', text: String(n), 'aria-label': n + ' new' }) : null);
-      })),
-      body
+        h('button', { class: 'me', type: 'button', 'data-color': me.color, 'aria-label': 'You are ' + me.name + '. Open settings.', onclick: function () { go(S.tab === 'more' ? 'cal' : 'more'); } },
+          h('span', { text: me.emoji }), h('span', { text: 'You: ' + me.name }), h('span', { text: '⚙️', 'aria-hidden': 'true' }))),
+      S.tab === 'more' ? viewMore() : viewCal()
     ]);
     window.scrollTo(0, y);
+    if (S.stay && S.tab !== 'more') dayDlg();
   }
-  function go(tab) { S.tab = tab; render(); window.scrollTo(0, 0); }
+  function go(tab) { S.tab = tab; S.stay = false; render(); window.scrollTo(0, 0); }
   function showDay(d) {
     S.day = ymd(d); S.week = sunday(d); S.month = new Date(d.getFullYear(), d.getMonth(), 1);
-    S.tab = 'cal'; render();
+    S.tab = 'cal'; S.stay = true; render();
   }
   function daysAway(d) {
     var n = Math.round((d - today()) / 86400000);
     return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n + ' days';
   }
+  function bar(icon, title, sub, right, onclick, tone) {
+    var inner = [h('span', { class: 'ic', text: icon, 'aria-hidden': 'true' }), h('span', { class: 'tx' }, h('b', { text: title }), sub ? h('small', { text: sub }) : null)];
+    return h('div', { class: 'bar' + (tone ? ' ' + tone : '') }, onclick ? h('button', { class: 'barmain', type: 'button', onclick: onclick }, inner) : h('div', { class: 'barmain' }, inner), right);
+  }
 
-  // Slim bars across the top: answers, requests, the next meetup, the next shared gap, countdowns.
-  function bars() {
-    var me = member(S.me), o = other(), t = today(), tKey = ymd(t), out = [];
-    function bar(icon, title, sub, right, onclick) {
-      var inner = [h('span', { class: 'ic', text: icon, 'aria-hidden': 'true' }), h('span', { class: 'tx' }, h('b', { text: title }), sub ? h('small', { text: sub }) : null)];
-      return onclick ? h('div', { class: 'bar' }, h('button', { class: 'barmain', type: 'button', onclick: onclick }, inner), right)
-                     : h('div', { class: 'bar' }, h('div', { class: 'barmain' }, inner), right);
-    }
-    reqs().forEach(function (r) {
-      if (r.notify !== S.me) return;
-      var word = r.status === 'agreed' ? ' agreed' : r.status === 'declined' ? ' can’t make it' : ' called it off';
-      out.push(bar(r.status === 'agreed' ? '🎉' : '💬', o.name + word, kindWord(r) + ', ' + reqWhen(r),
-        h('button', { class: 'btn', type: 'button', onclick: function () { act(r, 'seen'); }, text: 'OK' })));
-    });
+  // The strip above the calendar: only what needs attention now, then the next good time.
+  function nextStrip() {
+    var o = other(), t = today(), tKey = ymd(t), out = [];
     waitingOnMe().forEach(function (r) {
       out.push(h('section', { class: 'next' },
         h('div', { class: 'row between' }, h('h2', { text: o.name + ' is asking for a ' + kindWord(r).toLowerCase() }),
@@ -408,28 +392,26 @@
         h('div', { class: 'when' }, h('span', { class: 'hl', text: span(r.start_min, r.end_min) })),
         h('div', { class: 'row' }, reqButtons(r))));
     });
-    reqs().filter(function (r) { return r.status === 'pending' && r.proposed_by === S.me && upcoming(r); }).forEach(function (r) {
-      out.push(bar('⏳', 'Waiting for ' + o.name, kindWord(r) + ', ' + reqWhen(r),
-        h('button', { class: 'btn quiet', type: 'button', onclick: function () { act(r, 'cancel', null, 'Cancelled'); }, text: 'Cancel' })));
+    reqs().forEach(function (r) {
+      if (r.notify !== S.me) return;
+      var word = r.status === 'agreed' ? ' agreed' : r.status === 'declined' ? ' can’t make it' : ' called it off';
+      out.push(bar(r.status === 'agreed' ? '🎉' : '💬', o.name + word, kindWord(r) + ', ' + reqWhen(r),
+        h('button', { class: 'btn', type: 'button', onclick: function () { act(r, 'seen'); }, text: 'OK' }), null, 'tone-ask'));
     });
     var meet = reqs().filter(function (r) { return r.status === 'agreed' && upcoming(r); })[0];
     if (meet) out.push(bar(meet.kind === 'call' ? '📞' : '⭐', 'Next ' + kindWord(meet).toLowerCase() + ' with ' + o.name, reqWhen(meet),
-      h('span', { class: 'big', text: daysAway(parse(meet.day)) }), function () { showDay(parse(meet.day)); }));
+      h('span', { class: 'big', text: daysAway(parse(meet.day)) }), function () { showDay(parse(meet.day)); }, 'tone-meet'));
     var mineCount = S.data.blocks.filter(function (b) { return b.slot === S.me; }).length, nf = nextFree();
     if (!mineCount) {
-      out.push(bar('✏️', 'Add your busy times first', 'Then you can see when you and ' + o.name + ' are both free.',
-        h('button', { class: 'btn main', type: 'button', onclick: function () { editBlock(null); }, text: 'Add' })));
+      out.push(bar('✏️', 'Start by adding your busy times', 'Classes, practice, trips.',
+        h('button', { class: 'btn main', type: 'button', onclick: function () { editBlock(null); }, text: 'Add' }), null, 'tone-free'));
     } else if (nf) {
       var rel = ymd(nf.d) === tKey ? 'Today' : ymd(nf.d) === ymd(addDays(t, 1)) ? 'Tomorrow' : shortDate(nf.d);
       out.push(bar('🟢', 'Next both free', rel + ', ' + span(nf.s, nf.e),
-        h('button', { class: 'btn main', type: 'button', onclick: function () { requestDlg(nf.d, nf.s, nf.e); }, text: 'Request' }), function () { showDay(nf.d); }));
+        h('button', { class: 'btn main', type: 'button', onclick: function () { requestDlg(nf.d, nf.s, nf.e); }, text: 'Request' }), function () { showDay(nf.d); }, 'tone-free'));
     } else {
-      out.push(bar('🌙', 'No shared free time in the next 4 weeks', 'Check your free hours in Settings.'));
+      out.push(bar('🌙', 'No shared free time in the next 4 weeks', 'Check the free hours in Settings.'));
     }
-    (S.data.events || []).filter(function (e) { return e.day >= tKey; }).slice(0, 3).forEach(function (e) {
-      out.push(bar(e.emoji || '⭐', e.title, shortDate(parse(e.day)), h('span', { class: 'big', text: daysAway(parse(e.day)) }), function () { editEvent(e); }));
-    });
-    out.push(h('button', { class: 'link small', type: 'button', onclick: function () { editEvent(null); }, text: 'Add a countdown' }));
     return h('div', { class: 'bars' }, out);
   }
 
@@ -446,20 +428,31 @@
     return e ? (e.emoji || '⭐') : '';
   }
   function fromNow(key) { return key === ymd(today()) ? Math.ceil(nowMin() / 5) * 5 : 0; }
+  function pick(d) { S.day = ymd(d); S.week = sunday(d); S.stay = true; render(); }
 
+  // Month: one square per day. Green = shared free time. Stickers = what you have on.
+  // The two small bars at the bottom show who is busy that day.
   function monthGrid() {
+    var me = member(S.me), o = other();
     var y = S.month.getFullYear(), m = S.month.getMonth(), first = S.month.getDay(), count = new Date(y, m + 1, 0).getDate();
     var tKey = ymd(today()), cells = [], i;
-    WD.forEach(function (w) { cells.push(h('div', { class: 'dow', text: w.charAt(0), 'aria-hidden': 'true' })); });
+    WD.forEach(function (w) { cells.push(h('div', { class: 'dow', text: w, 'aria-hidden': 'true' })); });
     for (i = 0; i < first; i++) cells.push(h('div', {}));
     for (i = 1; i <= count; i++) (function (d) {
       var key = ymd(d), past = key < tKey, fr = past ? [] : freeOn(d, fromNow(key)), best = 0;
+      var mine = blocksOn(S.me, d), theirs = blocksOn(o.slot, d), mark = dayMark(key);
       fr.forEach(function (f) { best = Math.max(best, f[1] - f[0]); });
       var lvl = best >= MIN_HANG ? ' f2' : best >= MIN_CALL ? ' f1' : '';
-      var label = longDate(d) + ': ' + (past ? 'past' : best >= MIN_HANG ? 'room for a hangout' : best >= MIN_CALL ? 'time for a call' : 'no shared free time');
-      cells.push(h('button', { type: 'button', class: 'mcell' + lvl + (key === tKey ? ' today' : '') + (key === S.day ? ' sel' : '') + (past ? ' past' : ''),
-        'aria-label': label, 'aria-pressed': key === S.day ? 'true' : 'false', onclick: function () { S.day = key; S.week = sunday(d); render(); } },
-        h('span', { class: 'n', text: String(i) }), h('span', { class: 'mk', text: dayMark(key), 'aria-hidden': 'true' }), h('span', { class: 'tags' }, homeTags(d))));
+      var icons = mark ? mark : mine.slice(0, 2).map(function (x) { return x.b.emoji || '•'; }).join('');
+      var label = longDate(d) + '. ' + (past ? 'Past. ' : best >= MIN_HANG ? 'Both free, room for a hangout. ' : best >= MIN_CALL ? 'Both free, time for a call. ' : 'No shared free time. ') +
+        (mine.length ? 'You: ' + mine.map(function (x) { return x.b.label || 'busy'; }).join(', ') + '. ' : '') + (theirs.length ? o.name + ' is busy. ' : '');
+      cells.push(h('button', { type: 'button', class: 'mcell' + lvl + (key === tKey ? ' today' : '') + (past ? ' past' : ''), 'aria-label': label, onclick: function () { pick(d); } },
+        h('span', { class: 'n', text: String(i) }),
+        h('span', { class: 'ico', text: icons, 'aria-hidden': 'true' }),
+        h('span', { class: 'foot' },
+          h('i', { class: 'who' + (mine.length ? '' : ' none'), 'data-color': me.color }),
+          h('i', { class: 'who' + (theirs.length ? '' : ' none'), 'data-color': o.color }),
+          homeTags(d))));
     })(new Date(y, m, i));
     return h('div', { class: 'month' }, cells);
   }
@@ -481,15 +474,15 @@
       blocksOn(o.slot, d).forEach(function (x) { if (x.e > w[0] && x.s < w[1]) lanes.appendChild(box('busy b', Math.max(x.s, w[0]), Math.min(x.e, w[1]), o.color)); });
       reqs().forEach(function (r) { if (r.status === 'agreed' && r.day === key) lanes.appendChild(box('meet', r.start_min, r.end_min)); });
       var label = longDate(d) + ': ' + (fr.length ? 'both free ' + fr.map(function (f) { return span(f[0], f[1]); }).join(' and ') : 'no shared free time');
-      cols.push(h('button', { type: 'button', class: 'col' + (key === tKey ? ' today' : '') + (key === S.day ? ' sel' : '') + (key < tKey ? ' past' : ''), 'aria-label': label, 'aria-pressed': key === S.day ? 'true' : 'false',
-        onclick: function () { S.day = key; render(); } },
-        h('div', { class: 'hd' }, WD[d.getDay()].charAt(0), h('b', { text: String(d.getDate()) })), lanes, h('span', { class: 'tags' }, homeTags(d))));
+      cols.push(h('button', { type: 'button', class: 'col' + (key === tKey ? ' today' : '') + (key < tKey ? ' past' : ''), 'aria-label': label, onclick: function () { pick(d); } },
+        h('div', { class: 'hd' }, WD[d.getDay()], h('b', { text: String(d.getDate()) })), lanes, h('span', { class: 'tags' }, homeTags(d))));
     })(addDays(S.week, i));
     return h('div', { class: 'week' }, cols);
   }
 
-  function dayPanel() {
-    var me = member(S.me), o = other(), tKey = ymd(today()), sel = parse(S.day), past = S.day < tKey;
+  // Pop-up for one day: everything about it in one place.
+  function dayDlg() {
+    var o = other(), tKey = ymd(today()), sel = parse(S.day), past = S.day < tKey;
     var selFree = freeOn(sel, fromNow(S.day)), items = [], homes = [], plans;
     [S.me, o.slot].forEach(function (slot) {
       var m = member(slot), hm = homeOn(slot, sel);
@@ -498,15 +491,16 @@
         slot === S.me && !past ? h('button', { class: 'btn quiet', type: 'button', onclick: function () { flipHome(S.day); }, text: 'Switch' }) : null)));
       blocksOn(slot, sel, true).forEach(function (x) {
         var inner = [h('span', { class: 'dot', 'data-color': m.color, text: x.b.emoji || m.emoji }),
-          h('span', { class: 'tx' }, h('b', { text: (x.b.label || 'Busy') }), h('small', { text: m.name + ', ' + timeText(x.b) + (x.skipped ? ', not happening this day' : '') }))];
+          h('span', { class: 'tx' }, h('b', { text: (x.b.label || 'Busy') }), h('small', { text: (slot === S.me ? 'You' : m.name) + ', ' + timeText(x.b) + (x.skipped ? ', not happening this day' : '') })),
+          slot === S.me ? h('span', { class: 'chev', text: 'Change', 'aria-hidden': 'true' }) : null];
         items.push(h('li', {}, slot === S.me
           ? h('button', { type: 'button', class: 'item' + (x.skipped ? ' skipped' : ''), onclick: function () { blockMenu(x.b, S.day, x.skipped); } }, inner)
           : h('div', { class: 'item' + (x.skipped ? ' skipped' : '') }, inner)));
       });
     });
     plans = reqs().filter(function (r) { return r.day === S.day && (r.status === 'pending' || r.status === 'agreed'); });
-    return h('section', { class: 'panel' }, h('h2', { text: longDate(sel) }),
-      homes.length ? h('ul', { class: 'list' }, homes) : null,
+    S.stay = true;
+    openDlg(longDate(sel), h('div', { class: 'panel' },
       plans.length ? [h('h3', { text: 'Plans' }), h('ul', { class: 'list' }, plans.map(reqCard))] : null,
       h('h3', { text: 'Both free' }),
       selFree.length && !past ? h('ul', { class: 'list' }, selFree.map(function (f) {
@@ -515,11 +509,28 @@
       })) : h('p', { class: 'empty', text: past ? 'This day is over.' : 'No time when you are both free.' }),
       h('h3', { text: 'Busy' }),
       items.length ? h('ul', { class: 'list' }, items) : h('p', { class: 'empty', text: 'Nothing on this day.' }),
-      past ? null : h('button', { class: 'btn quiet wide', type: 'button', onclick: function () { editBlock(null, S.day); }, text: 'Add a busy time on this day' }));
+      homes.length ? [h('h3', { text: 'Home' }), h('ul', { class: 'list' }, homes)] : null,
+      past ? null : h('button', { class: 'btn wide', type: 'button', onclick: function () { editBlock(null, S.day); }, text: 'Add a busy time on this day' }),
+      h('button', { class: 'btn main wide', type: 'button', onclick: closeDlg, text: 'Done' })));
+  }
+
+  function blockRow(b, m, mine) {
+    var inner = [h('span', { class: 'dot', 'data-color': m.color, text: b.emoji || m.emoji }),
+      h('span', { class: 'tx' }, h('b', { text: b.label || 'Busy' }), h('small', { text: repeatText(b) + ', ' + timeText(b) })),
+      mine ? h('span', { class: 'chev', text: 'Change', 'aria-hidden': 'true' }) : null];
+    return h('li', {}, mine ? h('button', { type: 'button', class: 'item', onclick: function () { editBlock(b); } }, inner) : h('div', { class: 'item' }, inner));
+  }
+  function timesOf(slot) {
+    var tKey = ymd(today());
+    return S.data.blocks.filter(function (b) { return b.slot === slot && (b.end_date || (b.kind === 'dated' ? b.start_date : '9999')) >= tKey; })
+      .sort(function (a, b) {
+        if (a.kind !== b.kind) return a.kind === 'weekly' ? -1 : 1;
+        return a.kind === 'weekly' ? (a.days[0] - b.days[0]) || (a.start_min - b.start_min) : (a.start_date < b.start_date ? -1 : 1);
+      });
   }
 
   function viewCal() {
-    var me = member(S.me), o = other(), t = today(), month = S.view !== 'week', title, atHome;
+    var me = member(S.me), o = other(), t = today(), tKey = ymd(t), month = S.view !== 'week', title, atHome;
     function setView(v) { S.view = v; store('view', v); render(); }
     function shift(n) {
       if (month) {
@@ -527,11 +538,12 @@
         var same = t.getFullYear() === S.month.getFullYear() && t.getMonth() === S.month.getMonth();
         S.day = ymd(same ? t : S.month); S.week = sunday(parse(S.day));
       } else {
-        S.week = addDays(S.week, n * 7); S.day = ymd(addDays(S.week, parse(S.day).getDay()));
-        var sd = parse(S.day); S.month = new Date(sd.getFullYear(), sd.getMonth(), 1);
+        S.week = addDays(S.week, n * 7); S.day = ymd(S.week);
+        S.month = new Date(S.week.getFullYear(), S.week.getMonth(), 1);
       }
       render();
     }
+    function home() { S.day = tKey; S.week = sunday(t); S.month = new Date(t.getFullYear(), t.getMonth(), 1); render(); }
     if (month) {
       title = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][S.month.getMonth()] + ' ' + S.month.getFullYear();
       atHome = t.getFullYear() === S.month.getFullYear() && t.getMonth() === S.month.getMonth();
@@ -540,68 +552,53 @@
       title = MO[a.getMonth()] + ' ' + a.getDate() + ' – ' + (a.getMonth() === z.getMonth() ? '' : MO[z.getMonth()] + ' ') + z.getDate();
       atHome = ymd(S.week) === ymd(sunday(t));
     }
-    var anyHome = member(S.me).home || o.home;
-    return h('main', { class: 'panel' }, bars(),
-      h('div', { class: 'viewpick', role: 'group', 'aria-label': 'Calendar view' },
-        h('button', { type: 'button', 'aria-pressed': month ? 'true' : 'false', onclick: function () { setView('month'); }, text: 'Month' }),
-        h('button', { type: 'button', 'aria-pressed': month ? 'false' : 'true', onclick: function () { setView('week'); }, text: 'Week' })),
-      h('div', { class: 'weeknav' },
-        h('button', { class: 'btn', type: 'button', 'aria-label': month ? 'Earlier month' : 'Earlier week', onclick: function () { shift(-1); }, text: '‹' }),
-        h('h2', { text: title }),
-        atHome ? null : h('button', { class: 'btn quiet', type: 'button', onclick: function () { showDay(t); }, text: 'Today' }),
-        h('button', { class: 'btn', type: 'button', 'aria-label': month ? 'Later month' : 'Later week', onclick: function () { shift(1); }, text: '›' })),
-      month ? monthGrid() : weekGrid(),
-      month
-        ? h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'f' }), 'Room for a hangout'), h('span', {}, h('i', { class: 'f1' }), 'Time for a call'),
-            anyHome ? h('span', {}, h('i', { class: 'lt', text: 'A' }), 'Letter shows which home that night') : null)
-        : h('div', { class: 'legend' }, h('span', {}, h('i', { 'data-color': me.color }), 'You'), h('span', {}, h('i', { 'data-color': o.color }), o.name), h('span', {}, h('i', { class: 'f' }), 'Both free')),
-      dayPanel());
-  }
-
-  function viewAsk() {
-    var o = other(), mine = waitingOnMe();
-    var theirs = reqs().filter(function (r) { return r.status === 'pending' && r.proposed_by === S.me && upcoming(r); });
+    var anyHome = me.home || o.home;
+    var waiting = reqs().filter(function (r) { return r.status === 'pending' && r.proposed_by === S.me && upcoming(r); });
     var agreed = reqs().filter(function (r) { return r.status === 'agreed' && upcoming(r); });
-    var news = reqs().filter(function (r) { return r.notify === S.me && r.status !== 'agreed'; });
-    function start() { var nf = nextFree(); if (nf) requestDlg(nf.d, nf.s, nf.e); else requestDlg(today(), 960, 990); }
-    return h('main', { class: 'panel' }, h('h2', { text: 'Requests' }),
-      h('button', { class: 'btn main wide', type: 'button', onclick: start, text: 'Request a call or meetup' }),
-      h('h3', { text: 'Waiting on you' }),
-      mine.length ? h('ul', { class: 'list' }, mine.map(reqCard)) : h('p', { class: 'empty', text: 'Nothing to answer.' }),
-      h('h3', { text: 'Waiting on ' + o.name }),
-      theirs.length ? h('ul', { class: 'list' }, theirs.map(reqCard)) : h('p', { class: 'empty', text: 'Nothing sent.' }),
-      h('h3', { text: 'Agreed' }),
-      agreed.length ? h('ul', { class: 'list' }, agreed.map(reqCard)) : h('p', { class: 'empty', text: 'No plans yet. When you both agree on a time it shows up here. Then ask a parent.' }),
-      news.length ? [h('h3', { text: 'Answers' }), h('ul', { class: 'list' }, news.map(function (r) {
-        return h('li', {}, h('div', { class: 'card' }, h('div', { class: 'row between' }, h('b', { text: kindWord(r) + ', ' + reqWhen(r) }), h('small', { class: 'note', text: reqStatus(r) })),
-          h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', onclick: function () { act(r, 'seen'); }, text: 'OK' }))));
-      }))] : null);
-  }
+    var events = (S.data.events || []).filter(function (e) { return e.day >= tKey; });
+    var mine = timesOf(S.me), theirs = timesOf(o.slot);
+    function ask() { var nf = nextFree(); if (nf) requestDlg(nf.d, nf.s, nf.e); else requestDlg(t, 960, 990); }
 
-  function blockRow(b, m, mine) {
-    var inner = [h('span', { class: 'dot', 'data-color': m.color, text: b.emoji || m.emoji }),
-      h('span', { class: 'tx' }, h('b', { text: b.label || 'Busy' }), h('small', { text: repeatText(b) + ', ' + timeText(b) }))];
-    return h('li', {}, mine ? h('button', { type: 'button', class: 'item', onclick: function () { editBlock(b); } }, inner) : h('div', { class: 'item' }, inner));
-  }
-  function viewMine() {
-    var me = member(S.me), o = other(), tKey = ymd(today());
-    function part(slot, kind) {
-      return S.data.blocks.filter(function (b) { return b.slot === slot && b.kind === kind && (b.end_date || b.start_date || '9999') >= tKey; })
-        .sort(function (a, b) { return kind === 'weekly' ? (a.days[0] - b.days[0]) || (a.start_min - b.start_min) : a.start_date < b.start_date ? -1 : 1; });
-    }
-    var wk = part(S.me, 'weekly'), dt = part(S.me, 'dated'), ow = part(o.slot, 'weekly'), od = part(o.slot, 'dated');
-    return h('main', { class: 'panel' }, h('h2', { text: 'My busy times' }),
-      h('button', { class: 'btn main wide', type: 'button', onclick: function () { editBlock(null); }, text: 'Add a busy time' }),
-      h('h3', { text: 'Every week' }),
-      wk.length ? h('ul', { class: 'list' }, wk.map(function (b) { return blockRow(b, me, true); })) : h('p', { class: 'empty', text: 'Nothing yet. Add classes and practices here.' }),
-      h('h3', { text: 'Single days and trips' }),
-      dt.length ? h('ul', { class: 'list' }, dt.map(function (b) { return blockRow(b, me, true); })) : h('p', { class: 'empty', text: 'Nothing coming up.' }),
-      h('h3', { text: 'What ' + o.name + ' added' }),
-      ow.length + od.length ? h('ul', { class: 'list' }, ow.concat(od).map(function (b) { return blockRow(b, o, false); })) : h('p', { class: 'empty', text: o.name + ' has not added anything yet.' }));
+    return h('main', { class: 'panel' },
+      nextStrip(),
+      h('div', { class: 'calhead' },
+        h('h2', { text: title }),
+        h('div', { class: 'viewpick', role: 'group', 'aria-label': 'Calendar view' },
+          h('button', { type: 'button', 'aria-pressed': month ? 'true' : 'false', onclick: function () { setView('month'); }, text: 'Month' }),
+          h('button', { type: 'button', 'aria-pressed': month ? 'false' : 'true', onclick: function () { setView('week'); }, text: 'Week' }))),
+      h('div', { class: 'calnav' },
+        h('button', { class: 'btn', type: 'button', onclick: function () { shift(-1); }, text: '← Earlier' }),
+        h('button', { class: 'btn', type: 'button', disabled: atHome, onclick: home, text: month ? 'This month' : 'This week' }),
+        h('button', { class: 'btn', type: 'button', onclick: function () { shift(1); }, text: 'Later →' })),
+      month ? monthGrid() : weekGrid(),
+      h('ul', { class: 'legend' },
+        h('li', {}, h('i', { class: 'f' }), 'Both free: hangout'),
+        month ? h('li', {}, h('i', { class: 'f1' }), 'Both free: call') : null,
+        h('li', {}, h('i', { 'data-color': me.color }), 'You’re busy'),
+        h('li', {}, h('i', { 'data-color': o.color }), o.name + ' is busy'),
+        anyHome ? h('li', {}, h('i', { class: 'lt', text: 'A' }), 'Letter: which home that night') : null),
+      h('p', { class: 'note center', text: 'Tap a day to see times and ask for a call or meetup.' }),
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn main', type: 'button', onclick: function () { editBlock(null); }, text: 'Add a busy time' }),
+        h('button', { class: 'btn main', type: 'button', onclick: ask, text: 'Request a meetup' })),
+
+      h('h2', { text: 'Coming up' }),
+      waiting.length + agreed.length ? h('ul', { class: 'list' }, agreed.concat(waiting).map(reqCard)) : null,
+      events.length ? h('div', { class: 'bars' }, events.slice(0, 6).map(function (e) {
+        return bar(e.emoji || '⭐', e.title, shortDate(parse(e.day)), h('span', { class: 'big', text: daysAway(parse(e.day)) }), function () { editEvent(e); });
+      })) : null,
+      !(waiting.length + agreed.length + events.length) ? h('p', { class: 'empty', text: 'No plans yet. Agreed meetups and countdowns show up here.' }) : null,
+      h('button', { class: 'btn quiet wide', type: 'button', onclick: function () { editEvent(null); }, text: 'Add a countdown' }),
+
+      h('h2', { text: 'Your busy times' }),
+      mine.length ? h('ul', { class: 'list' }, mine.map(function (b) { return blockRow(b, me, true); })) : h('p', { class: 'empty', text: 'Nothing yet. Add your classes and practices.' }),
+      h('h2', { text: o.name + '’s busy times' }),
+      theirs.length ? h('ul', { class: 'list' }, theirs.map(function (b) { return blockRow(b, o, false); })) : h('p', { class: 'empty', text: o.name + ' has not added anything yet.' }));
   }
 
   function viewMore() {
-    var me = member(S.me), s = S.data.settings, err = h('p', { class: 'err', role: 'alert' });
+    var me = member(S.me), o = other(), s = S.data.settings, err = h('p', { class: 'err', role: 'alert' });
+    var myCount = S.data.blocks.filter(function (b) { return b.slot === S.me; }).length;
     var profile = h('form', { class: 'form', onsubmit: function (ev) {
       ev.preventDefault();
       var f = ev.target;
@@ -622,19 +619,51 @@
       h('div', { class: 'two' }, timeField('a', 'Weekdays from', s.wk_start), timeField('b', 'until', s.wk_end)),
       h('div', { class: 'two' }, timeField('c', 'Weekends from', s.we_start), timeField('d', 'until', s.we_end)),
       err, h('button', { class: 'btn main', type: 'submit', text: 'Save hours' }));
-    return h('main', { class: 'panel' }, h('h2', { text: 'Settings' }),
-      h('h3', { text: 'You' }), profile,
+    return h('main', { class: 'panel' },
+      h('button', { class: 'btn wide', type: 'button', onclick: function () { go('cal'); }, text: '← Back to the calendar' }),
+      h('h2', { text: 'Settings' }),
+      h('div', { class: 'bars' }, bar(me.emoji, 'You are ' + me.name, 'Not you? Switch to ' + o.name + '.',
+        h('button', { class: 'btn', type: 'button', onclick: function () { S.me = null; store('me', null); render(); }, text: 'Switch' }))),
+      h('h3', { text: 'Your name and look' }), profile,
       h('h3', { text: 'Free hours' }), hours,
-      h('h3', { text: 'Bring in a schedule' }),
-      h('p', { class: 'note', text: 'Paste a schedule code to add a whole set of busy times at once. It goes to whoever is signed in on this device, which is ' + me.name + ' right now.' }),
+      h('h3', { text: 'Schedules' }),
       h('button', { class: 'btn wide', type: 'button', onclick: importDlg, text: 'Paste a schedule code' }),
-      me.home ? [h('p', { class: 'note', text: 'Home pattern is on: ' + me.home.a + ' and ' + me.home.b + '. Switch a single night from that day on the calendar.' }),
+      myCount || me.home ? h('button', { class: 'btn wide', type: 'button', onclick: moveDlg, text: 'Move my busy times to ' + o.name }) : null,
+      me.home ? [h('p', { class: 'note', text: 'Home pattern is on: ' + me.home.a + ' and ' + me.home.b + '. To switch one night, tap that day on the calendar.' }),
         h('button', { class: 'btn quiet wide', type: 'button', onclick: function () { change('mushi_save_home', { p_slot: S.me, p_home: null }, 'Removed'); }, text: 'Remove home pattern' })] : null,
       h('h3', { text: 'This device' }),
-      h('button', { class: 'btn wide', type: 'button', onclick: function () { S.me = null; store('me', null); render(); }, text: 'Switch player' }),
       h('button', { class: 'btn wide', type: 'button', onclick: function () { S.pass = null; S.data = null; S.me = null; store('pass', null); gate('enter'); }, text: 'Lock this device' }),
       h('button', { class: 'btn wide', type: 'button', onclick: changePass, text: 'Change the passcode' }),
       h('p', { class: 'note', text: 'To put this on your Home Screen: open the browser’s share or menu button and choose Add to Home Screen.' }));
+  }
+
+  // ---------- moving a schedule that landed on the wrong player ----------
+  function moveDlg() {
+    var me = member(S.me), o = other(), err = h('p', { class: 'err', role: 'alert' });
+    var list = S.data.blocks.filter(function (b) { return b.slot === S.me; });
+    var btn = h('button', { class: 'btn main wide', type: 'button', text: 'Move them to ' + o.name, onclick: function () {
+      var i = 0;
+      function call(fn, args) {
+        args.p_pass = S.pass;
+        return api(fn, args).then(function (j) { if (!j || j.error) throw new Error(j && j.error); S.data = j; return j; });
+      }
+      function next() {
+        if (i >= list.length) return Promise.resolve();
+        var b = list[i++];
+        return call('mushi_save_block', { p_block: { id: b.id, slot: o.slot, kind: b.kind, days: b.days, start_date: b.start_date, end_date: b.end_date,
+          all_day: b.all_day, start_min: b.start_min, end_min: b.end_min, label: b.label, emoji: b.emoji } }).then(next);
+      }
+      btn.disabled = true; err.textContent = 'Moving…'; S.busy = true;
+      next().then(function () {
+        if (!me.home) return null;
+        return call('mushi_save_home', { p_slot: o.slot, p_home: me.home }).then(function () { return call('mushi_save_home', { p_slot: S.me, p_home: null }); });
+      }).then(function () { S.busy = false; closeDlg(); render(); toast('Moved to ' + o.name); },
+        function () { S.busy = false; btn.disabled = false; err.textContent = 'It stopped part way. Close this and check, then try again.'; });
+    } });
+    openDlg('Move my busy times', h('div', { class: 'form' },
+      h('p', { text: 'This moves ' + list.length + ' busy time' + (list.length === 1 ? '' : 's') + (me.home ? ' and the home pattern' : '') + ' from ' + me.name + ' to ' + o.name + '. Use it when a schedule was added to the wrong player.' }),
+      me.home && o.home ? h('p', { class: 'note', text: o.name + ' already has a home pattern. It will be replaced.' }) : null,
+      err, btn, h('button', { class: 'btn quiet wide', type: 'button', onclick: closeDlg, text: 'Cancel' })));
   }
 
   // ---------- bringing in a schedule ----------
@@ -646,27 +675,33 @@
       try { data = JSON.parse(ev.target.elements.code.value); } catch (e) { data = null; }
       if (!data || data.mushi !== 1 || !Array.isArray(data.blocks)) { err.textContent = 'That is not a schedule code. Copy the whole thing and try again.'; return; }
       btn.disabled = true; err.textContent = 'Adding…';
-      runImport(data).then(function (msg) { closeDlg(); render(); toast(msg); },
+      runImport(data, +ev.target.elements.whofor.value).then(function (msg) { closeDlg(); render(); toast(msg); },
         function (e) { btn.disabled = false; err.textContent = e && e.status === 404 ? 'The database needs its update first.' : 'It stopped part way. Check My times, then try again.'; });
     } },
+      h('div', { class: 'field' }, h('span', { class: 'lab', text: 'Whose schedule is this?' }),
+        h('div', { class: 'seg', role: 'group', 'aria-label': 'Whose schedule' }, [1, 2].map(function (n) {
+          var m = member(n);
+          return h('label', {}, h('input', { type: 'radio', name: 'whofor', value: String(n), checked: n === S.me }), h('span', { text: m.emoji + ' ' + m.name + (n === S.me ? ' (you)' : '') }));
+        }))),
       h('div', { class: 'field' }, h('label', { for: 'imp', text: 'Schedule code' }),
         h('textarea', { id: 'imp', name: 'code', rows: 6, required: true, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' })),
       err, btn, h('button', { class: 'btn quiet wide', type: 'button', onclick: closeDlg, text: 'Cancel' })));
   }
-  function runImport(data) {
+  function runImport(data, slot) {
+    if (slot !== 1 && slot !== 2) slot = S.me;
     var list = data.blocks.slice(0, 60), added = 0, i = 0;
     function call(fn, args) {
       args.p_pass = S.pass;
       return api(fn, args).then(function (j) { if (!j || j.error) { var e = new Error(j && j.error); throw e; } S.data = j; return j; });
     }
     function same(b, x) {
-      return b.slot === S.me && b.kind === x.kind && (b.label || '') === (x.label || '') && b.start_min === x.start_min && b.end_min === x.end_min &&
+      return b.slot === slot && b.kind === x.kind && (b.label || '') === (x.label || '') && b.start_min === x.start_min && b.end_min === x.end_min &&
         JSON.stringify(b.days || []) === JSON.stringify(x.days || []) && (b.start_date || null) === (x.start_date || null);
     }
     function next() {
       if (i >= list.length) return Promise.resolve();
       var x = list[i++], all = !!x.all_day, kind = x.kind === 'dated' ? 'dated' : 'weekly';
-      var blk = { id: null, slot: S.me, kind: kind, days: kind === 'weekly' ? (x.days || []) : [], all_day: all,
+      var blk = { id: null, slot: slot, kind: kind, days: kind === 'weekly' ? (x.days || []) : [], all_day: all,
         start_min: all ? 0 : mins(x.start), end_min: all ? 1440 : mins(x.end),
         start_date: x.from || null, end_date: x.until || (kind === 'dated' ? x.from : null), label: String(x.label || '').slice(0, 30), emoji: String(x.emoji || '').slice(0, 8) };
       if (S.data.blocks.some(function (b) { return same(b, blk); })) return next();
@@ -681,8 +716,8 @@
     }
     S.busy = true;
     return next().then(function () {
-      return data.home ? call('mushi_save_home', { p_slot: S.me, p_home: data.home }) : null;
-    }).then(function () { S.busy = false; return 'Added ' + added + ' busy time' + (added === 1 ? '' : 's') + (data.home ? ' and the home pattern' : ''); },
+      return data.home ? call('mushi_save_home', { p_slot: slot, p_home: data.home }) : null;
+    }).then(function () { S.busy = false; return 'Added ' + added + ' busy time' + (added === 1 ? '' : 's') + (data.home ? ' and the home pattern' : '') + ' for ' + member(slot).name; },
       function (e) { S.busy = false; throw e; });
   }
 
@@ -703,7 +738,9 @@
     add(dlg, [h('h2', { text: title }), body]);
     if (!dlg.open) { if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', ''); }
   }
-  function closeDlg() { if (dlg.open && dlg.close) dlg.close(); else dlg.removeAttribute('open'); }
+  function hideDlg() { if (dlg.open && dlg.close) dlg.close(); else dlg.removeAttribute('open'); }
+  function closeDlg() { S.stay = false; hideDlg(); }
+  dlg.addEventListener('cancel', function () { S.stay = false; });
   dlg.addEventListener('click', function (e) {
     if (e.target !== dlg) return;
     var r = dlg.getBoundingClientRect();
@@ -738,7 +775,7 @@
       var out = { id: b.id || null, slot: S.me, kind: kind, days: days, all_day: all, start_min: all ? 0 : s, end_min: all ? 1440 : e,
         start_date: kind === 'dated' ? f.sd.value : (b.kind === 'weekly' ? b.start_date || null : null), end_date: kind === 'dated' ? (f.ed.value || f.sd.value) : (b.kind === 'weekly' ? b.end_date || null : null),
         label: f.elements.label.value, emoji: em ? em.value : '' };
-      closeDlg();
+      hideDlg();
       change('mushi_save_block', { p_block: out }, 'Saved');
     } },
       h('div', { class: 'field' }, h('label', { for: 'lb', text: 'What is it? (use a nickname, not a place)' }), h('input', { id: 'lb', name: 'label', type: 'text', maxlength: 30, value: b.label || '', placeholder: 'Dance', autocomplete: 'off' })),
@@ -750,7 +787,7 @@
       h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'all', checked: !!b.all_day }), 'All day'),
       times, err,
       h('button', { class: 'btn main wide', type: 'submit', text: isNew ? 'Add busy time' : 'Save changes' }),
-      isNew ? null : h('button', { class: 'btn danger wide', type: 'button', onclick: function () { closeDlg(); change('mushi_delete_block', { p_id: b.id }, 'Deleted'); }, text: 'Delete this' }),
+      isNew ? null : h('button', { class: 'btn danger wide', type: 'button', onclick: function () { hideDlg(); change('mushi_delete_block', { p_id: b.id }, 'Deleted'); }, text: 'Delete this' }),
       h('button', { class: 'btn quiet wide', type: 'button', onclick: closeDlg, text: 'Cancel' }));
     openDlg(isNew ? 'Add a busy time' : 'Change busy time', form);
     sync(form);
@@ -760,7 +797,7 @@
     var d = parse(day);
     openDlg((b.label || 'Busy') + ', ' + shortDate(d), h('div', { class: 'form' },
       b.kind === 'weekly' ? h('button', { class: 'btn wide', type: 'button', onclick: function () {
-        closeDlg(); change('mushi_set_skip', { p_block: b.id, p_day: day, p_on: !isSkipped }, isSkipped ? 'Put back' : 'Marked as not happening');
+        hideDlg(); change('mushi_set_skip', { p_block: b.id, p_day: day, p_on: !isSkipped }, isSkipped ? 'Put back' : 'Marked as not happening');
       }, text: isSkipped ? 'It is happening after all' : 'Not happening on ' + shortDate(d) }) : null,
       h('button', { class: 'btn wide', type: 'button', onclick: function () { editBlock(b); }, text: b.kind === 'weekly' ? 'Change it for every week' : 'Change it' }),
       h('button', { class: 'btn quiet wide', type: 'button', onclick: closeDlg, text: 'Cancel' })));
@@ -773,7 +810,7 @@
       ev.preventDefault();
       var f = ev.target, em = f.querySelector('input[name="icon"]:checked');
       if (!f.elements.ttl.value.trim() || !f.elements.day.value) { err.textContent = 'Give it a name and a date.'; return; }
-      closeDlg();
+      hideDlg();
       change('mushi_save_event', { p_event: { id: e.id || null, title: f.elements.ttl.value, emoji: em ? em.value : '', day: f.elements.day.value } }, 'Saved');
     } },
       h('div', { class: 'field' }, h('label', { for: 'et', text: 'What are you counting down to?' }), h('input', { id: 'et', name: 'ttl', type: 'text', maxlength: 40, required: true, value: e.title, placeholder: 'Sleepover', autocomplete: 'off' })),
@@ -781,7 +818,7 @@
       h('div', { class: 'field' }, h('label', { for: 'edy', text: 'Date' }), h('input', { id: 'edy', name: 'day', type: 'date', required: true, value: e.day })),
       err,
       h('button', { class: 'btn main wide', type: 'submit', text: isNew ? 'Add countdown' : 'Save changes' }),
-      isNew ? null : h('button', { class: 'btn danger wide', type: 'button', onclick: function () { closeDlg(); change('mushi_delete_event', { p_id: e.id }, 'Deleted'); }, text: 'Delete this' }),
+      isNew ? null : h('button', { class: 'btn danger wide', type: 'button', onclick: function () { hideDlg(); change('mushi_delete_event', { p_id: e.id }, 'Deleted'); }, text: 'Delete this' }),
       h('button', { class: 'btn quiet wide', type: 'button', onclick: closeDlg, text: 'Cancel' })));
   }
 

@@ -1,6 +1,6 @@
 {
-  "name": "Mushi",
-  "short_name": "Mushi",
+  "name": "Calendar",
+  "short_name": "Calendar",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#EEF2FF",

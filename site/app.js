@@ -256,7 +256,7 @@
   function start() {
     var me = parseInt(store('me'), 10);
     S.me = me === 1 || me === 2 ? me : null;
-    S.tab = 'cal'; S.view = store('view') === 'week' ? 'week' : 'month'; S.week = sunday(today()); S.day = ymd(today()); S.month = new Date(today().getFullYear(), today().getMonth(), 1);
+    S.tab = location.hash === '#tools' ? 'tools' : 'cal'; S.view = store('view') === 'week' ? 'week' : 'month'; S.week = sunday(today()); S.day = ymd(today()); S.month = new Date(today().getFullYear(), today().getMonth(), 1);
     render();
   }
   function boot() {
@@ -362,10 +362,10 @@
       h('header', { class: 'top' }, brand(),
         h('button', { class: 'me', type: 'button', 'data-color': me.color, 'aria-label': 'You are ' + me.name + '. Open settings.', onclick: function () { go(S.tab === 'more' ? 'cal' : 'more'); } },
           h('span', { text: me.emoji }), h('span', { text: 'You: ' + me.name }), h('span', { text: '⚙️', 'aria-hidden': 'true' }))),
-      S.tab === 'more' ? viewMore() : viewCal()
+      S.tab === 'more' ? viewMore() : S.tab === 'tools' ? viewTools() : viewCal()
     ]);
     window.scrollTo(0, y);
-    if (S.stay && S.tab !== 'more') dayDlg();
+    if (S.stay && S.tab === 'cal') dayDlg();
   }
   function go(tab) { S.tab = tab; S.stay = false; render(); window.scrollTo(0, 0); }
   function showDay(d) {
@@ -598,7 +598,6 @@
 
   function viewMore() {
     var me = member(S.me), o = other(), s = S.data.settings, err = h('p', { class: 'err', role: 'alert' });
-    var myCount = S.data.blocks.filter(function (b) { return b.slot === S.me; }).length;
     var profile = h('form', { class: 'form', onsubmit: function (ev) {
       ev.preventDefault();
       var f = ev.target;
@@ -626,15 +625,24 @@
         h('button', { class: 'btn', type: 'button', onclick: function () { S.me = null; store('me', null); render(); }, text: 'Switch' }))),
       h('h3', { text: 'Your name and look' }), profile,
       h('h3', { text: 'Free hours' }), hours,
-      h('h3', { text: 'Schedules' }),
-      h('button', { class: 'btn wide', type: 'button', onclick: importDlg, text: 'Paste a schedule code' }),
-      myCount || me.home ? h('button', { class: 'btn wide', type: 'button', onclick: moveDlg, text: 'Move my busy times to ' + o.name }) : null,
-      me.home ? [h('p', { class: 'note', text: 'Home pattern is on: ' + me.home.a + ' and ' + me.home.b + '. To switch one night, tap that day on the calendar.' }),
+      me.home ? [h('h3', { text: 'Home nights' }), h('p', { class: 'note', text: 'Home pattern is on: ' + me.home.a + ' and ' + me.home.b + '. To switch one night, tap that day on the calendar.' }),
         h('button', { class: 'btn quiet wide', type: 'button', onclick: function () { change('mushi_save_home', { p_slot: S.me, p_home: null }, 'Removed'); }, text: 'Remove home pattern' })] : null,
       h('h3', { text: 'This device' }),
       h('button', { class: 'btn wide', type: 'button', onclick: function () { S.pass = null; S.data = null; S.me = null; store('pass', null); gate('enter'); }, text: 'Lock this device' }),
       h('button', { class: 'btn wide', type: 'button', onclick: changePass, text: 'Change the passcode' }),
       h('p', { class: 'note', text: 'To put this on your Home Screen: open the browser’s share or menu button and choose Add to Home Screen.' }));
+  }
+
+  // Set-up tools for a grown-up. Not linked from anywhere: open the page with #tools on the end.
+  function viewTools() {
+    var me = member(S.me), o = other();
+    var count = S.data.blocks.filter(function (b) { return b.slot === S.me; }).length;
+    return h('main', { class: 'panel' },
+      h('button', { class: 'btn wide', type: 'button', onclick: function () { go('cal'); }, text: '← Back to the calendar' }),
+      h('h2', { text: 'Set-up tools' }),
+      h('p', { class: 'note', text: 'You are signed in as ' + me.name + '.' }),
+      h('button', { class: 'btn wide', type: 'button', onclick: importDlg, text: 'Paste a schedule code' }),
+      count || me.home ? h('button', { class: 'btn wide', type: 'button', onclick: moveDlg, text: 'Move my busy times to ' + o.name }) : null);
   }
 
   // ---------- moving a schedule that landed on the wrong player ----------

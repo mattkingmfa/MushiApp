@@ -282,3 +282,21 @@ button, .btn, input, select, textarea, label { touch-action: manipulation; }
 .tl-b small { display: block; font-size: 11px; opacity: .92; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tl-b.skipped { background: var(--card); color: var(--soft); border-style: dashed; }
 .tl-b.skipped b { text-decoration: line-through; }
+
+/* Day shading (two tints, no label) and the both-free bar */
+:root { --hA: #D6EEDF; --hB: #E9DFF7; }
+@media (prefers-color-scheme: dark) { :root { --hA: #25473A; --hB: #40345F; } }
+.mcell.hA, .col .hd.hA, .swatch.hA { background: var(--hA); }
+.mcell.hB, .col .hd.hB, .swatch.hB { background: var(--hB); }
+.col .hd { border-radius: 8px; padding: 2px 0; }
+.mcell { padding-bottom: 5px; }
+.mcell .foot { margin-top: auto; }
+.fbar { display: block; width: 80%; height: 7px; border-radius: 4px; margin-top: 2px; flex: none; }
+.fbar.f2 { background: var(--free); box-shadow: 0 0 0 1.5px var(--ink); }
+.fbar.f1 { background: var(--free); box-shadow: 0 0 0 1.5px var(--ink); width: 36%; }
+ul.legend i.lb { width: 22px; height: 8px; border-radius: 4px; background: var(--free); box-shadow: 0 0 0 1.5px var(--ink); }
+ul.legend i.lb.half { width: 11px; }
+.shaderow { display: flex; align-items: center; gap: 10px; }
+.shaderow .lab { font-weight: 700; font-size: 15px; color: var(--soft); margin-right: auto; }
+.swatch { width: 46px; height: 46px; border-radius: 12px; border: 2px solid var(--hair); padding: 0; }
+.swatch.on { border: 3px solid var(--ink); }

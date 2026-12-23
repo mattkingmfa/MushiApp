@@ -1,0 +1,3 @@
+# Minimal project file so the database scripts in supabase/migrations can be
+# deployed from this repository. It changes no project settings.
+project_id = "mrlesdznxsemfbpsjilr"

@@ -1,0 +1,569 @@
+/* Mushi: a shared free-time calendar for two players.
+   Plain JavaScript, no libraries. Talks only to the database functions named mushi_*.
+   Nothing here names a real person or place: players pick code names inside the app. */
+(function () {
+  'use strict';
+
+  var CFG = window.MUSHI_CONFIG || {};
+  var app = document.getElementById('app');
+  var dlg = document.getElementById('dlg');
+  var toastEl = document.getElementById('toast');
+
+  var BUGS = ['🐞', '🦋', '🐝', '🐛', '🪲', '🐌', '🦗', '🐜'];
+  var COLORS = ['raspberry', 'tangerine', 'grape', 'sky', 'lime', 'sunflower'];
+  var ICONS = ['🩰', '🥋', '📚', '🎒', '🎨', '🎹', '⚽', '🏊', '🎭', '🚗', '✈️', '🍽️', '🏠', '⭐'];
+  var PARTY = ['🎉', '🎂', '🎭', '🏆', '🎄', '🏖️', '🛌', '⭐'];
+  var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  var WDL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var MIN_CALL = 20;      // shortest shared gap worth showing, in minutes
+  var MIN_HANG = 90;      // a gap this long is hangout-sized
+  var LOGO = '<svg viewBox="0 0 34 24" aria-hidden="true"><circle cx="11" cy="12" r="10" fill="#E8437A"/><circle cx="23" cy="12" r="10" fill="#7B5CFF"/><path d="M17 4a10 10 0 0 1 0 16a10 10 0 0 1 0-16z" fill="#3EE0A6"/></svg>';
+
+  var S = { pass: null, me: null, data: null, tab: 'week', week: null, day: null, busy: false };
+
+  // ---------- small helpers ----------
+  function store(k, v) {
+    try {
+      if (v === undefined) return localStorage.getItem('mushi.' + k);
+      if (v === null) localStorage.removeItem('mushi.' + k); else localStorage.setItem('mushi.' + k, v);
+    } catch (e) { return null; }
+  }
+  function h(tag, attrs) {
+    var el = document.createElement(tag), i, k;
+    attrs = attrs || {};
+    for (k in attrs) {
+      if (!Object.prototype.hasOwnProperty.call(attrs, k) || attrs[k] == null || attrs[k] === false) continue;
+      if (k === 'class') el.className = attrs[k];
+      else if (k === 'text') el.textContent = attrs[k];
+      else if (k === 'html') el.innerHTML = attrs[k];            // static, trusted strings only
+      else if (k === 'css') { for (var p in attrs[k]) el.style.setProperty(p, attrs[k][p]); }
+      else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), attrs[k]);
+      else if (k === 'checked' || k === 'disabled' || k === 'required') el[k] = !!attrs[k];
+      else if (k === 'value') el.value = attrs[k];
+      else el.setAttribute(k, attrs[k] === true ? '' : attrs[k]);
+    }
+    for (i = 2; i < arguments.length; i++) add(el, arguments[i]);
+    return el;
+  }
+  function add(el, c) {
+    if (c == null || c === false) return;
+    if (Array.isArray(c)) { c.forEach(function (x) { add(el, x); }); return; }
+    el.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+  }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function ymd(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function parse(s) { var p = s.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
+  function addDays(d, n) { var x = new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); return x; }
+  function today() { var n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); }
+  function nowMin() { var n = new Date(); return n.getHours() * 60 + n.getMinutes(); }
+  function sunday(d) { return addDays(d, -d.getDay()); }
+  function clock(m) { var hh = Math.floor(m / 60) % 24, mm = m % 60; return ((hh + 11) % 12 + 1) + ':' + pad(mm); }
+  function ampm(m) { return (Math.floor(m / 60) % 24) < 12 ? 'AM' : 'PM'; }
+  function span(a, b) { return ampm(a) === ampm(b) ? clock(a) + ' – ' + clock(b) + ' ' + ampm(b) : clock(a) + ' ' + ampm(a) + ' – ' + clock(b) + ' ' + ampm(b); }
+  function dur(m) { var hh = Math.floor(m / 60), mm = m % 60; return (hh ? hh + 'h' : '') + (hh && mm ? ' ' : '') + (mm || !hh ? mm + 'm' : ''); }
+  function hhmm(m) { return pad(Math.floor(m / 60)) + ':' + pad(m % 60); }
+  function mins(s) { if (!s) return null; var p = s.split(':'); return +p[0] * 60 + +p[1]; }
+  function shortDate(d) { return WD[d.getDay()] + ', ' + MO[d.getMonth()] + ' ' + d.getDate(); }
+  function longDate(d) { return WDL[d.getDay()] + ', ' + MO[d.getMonth()] + ' ' + d.getDate(); }
+  function toast(msg) {
+    toastEl.textContent = msg; toastEl.classList.add('on');
+    clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.classList.remove('on'); }, 2200);
+  }
+  function member(slot) { return (S.data.members || []).filter(function (m) { return m.slot === slot; })[0] || { slot: slot, name: 'Player ' + slot, emoji: '🐞', color: 'grape' }; }
+  function other() { return member(S.me === 1 ? 2 : 1); }
+
+  // ---------- talking to the database ----------
+  function api(fn, args) {
+    return fetch(CFG.url + '/rest/v1/rpc/' + fn, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: CFG.key, Authorization: 'Bearer ' + CFG.key },
+      body: JSON.stringify(args || {}),
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer'
+    }).then(function (r) {
+      return r.json().catch(function () { return null; }).then(function (j) {
+        if (!r.ok) { var e = new Error('http'); e.status = r.status; e.body = j; throw e; }
+        return j;
+      });
+    });
+  }
+  // Runs a change, then redraws from the fresh copy the database sends back.
+  function change(fn, args, okMsg) {
+    if (S.busy) return Promise.resolve(false);
+    S.busy = true;
+    args.p_pass = S.pass;
+    return api(fn, args).then(function (j) {
+      S.busy = false;
+      if (j && j.error) { fail(j.error); return false; }
+      if (j && j.members) S.data = j;
+      render();
+      if (okMsg) toast(okMsg);
+      return true;
+    }, function () { S.busy = false; toast('No connection. Try again.'); return false; });
+  }
+  function fail(code) {
+    if (code === 'bad_pass') { S.pass = null; store('pass', null); gate('enter', 'That passcode no longer works. Enter the new one.'); return; }
+    if (code === 'locked') { toast('Too many wrong passcodes. Wait 15 minutes.'); return; }
+    if (code === 'too_many') { toast('That list is full. Delete something first.'); return; }
+    if (code === 'gone') { toast('That was already deleted.'); refresh(); return; }
+    toast('That did not save. Check the times and try again.');
+  }
+  function refresh(quiet) {
+    if (!S.pass || S.busy) return;
+    api('mushi_load', { p_pass: S.pass }).then(function (j) {
+      if (j && j.error) { if (!quiet || j.error === 'bad_pass') fail(j.error); return; }
+      var before = JSON.stringify(S.data);
+      S.data = j;
+      if (!dlg.open && JSON.stringify(j) !== before) render();
+    }, function () { if (!quiet) toast('No connection.'); });
+  }
+
+  // ---------- working out who is busy and when both are free ----------
+  function windowFor(d) {
+    var s = S.data.settings, we = d.getDay() === 0 || d.getDay() === 6;
+    return we ? [s.we_start, s.we_end] : [s.wk_start, s.wk_end];
+  }
+  function skipped(id, day) {
+    return (S.data.skips || []).some(function (k) { return k.block_id === id && k.day === day; });
+  }
+  // Every block of one player that lands on a date. includeSkipped keeps the crossed-out ones.
+  function blocksOn(slot, d, includeSkipped) {
+    var day = ymd(d), out = [];
+    (S.data.blocks || []).forEach(function (b) {
+      if (b.slot !== slot) return;
+      var hit;
+      if (b.kind === 'weekly') {
+        hit = b.days.indexOf(d.getDay()) >= 0 && (!b.start_date || b.start_date <= day) && (!b.end_date || b.end_date >= day);
+      } else {
+        hit = b.start_date <= day && (b.end_date || b.start_date) >= day;
+      }
+      if (!hit) return;
+      var sk = b.kind === 'weekly' && skipped(b.id, day);
+      if (sk && !includeSkipped) return;
+      out.push({ b: b, s: b.all_day ? 0 : b.start_min, e: b.all_day ? 1440 : b.end_min, skipped: sk });
+    });
+    return out.sort(function (x, y) { return x.s - y.s; });
+  }
+  function freeOn(d, fromMin) {
+    var w = windowFor(d), lo = Math.max(w[0], fromMin || 0), hi = w[1], busy = [], out = [], cur = lo;
+    if (hi - lo < MIN_CALL) return out;
+    [1, 2].forEach(function (slot) { blocksOn(slot, d).forEach(function (x) { busy.push([x.s, x.e]); }); });
+    busy.sort(function (a, b) { return a[0] - b[0]; });
+    busy.forEach(function (iv) {
+      if (iv[1] <= cur) return;
+      if (iv[0] - cur >= MIN_CALL && iv[0] > cur) out.push([cur, Math.min(iv[0], hi)]);
+      cur = Math.max(cur, iv[1]);
+    });
+    if (hi - cur >= MIN_CALL) out.push([cur, hi]);
+    return out.filter(function (f) { return f[1] - f[0] >= MIN_CALL && f[0] < hi; });
+  }
+  function nextFree() {
+    var t = today(), i, d, from, f;
+    for (i = 0; i < 28; i++) {
+      d = addDays(t, i);
+      from = i === 0 ? Math.ceil(nowMin() / 5) * 5 : 0;
+      f = freeOn(d, from);
+      if (f.length) return { d: d, s: f[0][0], e: f[0][1] };
+    }
+    return null;
+  }
+  function sizeWord(m) { return m >= MIN_HANG ? 'room for a hangout' : 'good for a call'; }
+  function repeatText(b) {
+    if (b.kind === 'weekly') return 'Every ' + b.days.map(function (x) { return WD[x]; }).join(', ');
+    var a = parse(b.start_date), z = parse(b.end_date || b.start_date);
+    return b.start_date === (b.end_date || b.start_date) ? shortDate(a) : MO[a.getMonth()] + ' ' + a.getDate() + ' – ' + MO[z.getMonth()] + ' ' + z.getDate();
+  }
+  function timeText(b) { return b.all_day ? 'All day' : span(b.start_min, b.end_min); }
+
+  // ---------- asking a parent ----------
+  function ask(d, s, e) {
+    var o = other(), verb = (e - s) >= MIN_HANG ? 'hang out with' : 'call';
+    var text = 'Can I ' + verb + ' ' + o.name + ' on ' + longDate(d) + ' between ' + span(s, e) + '? We are both free then.';
+    if (navigator.share) {
+      navigator.share({ text: text }).catch(function () {});
+    } else if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { toast('Copied. Paste it in a text to a parent.'); }, function () { showText(text); });
+    } else { showText(text); }
+  }
+  function showText(text) {
+    openDlg('Send this to a parent', h('div', { class: 'form' }, h('p', { text: text }), h('button', { class: 'btn wide', type: 'button', onclick: closeDlg, text: 'Done' })));
+  }
+
+  // ---------- screens: getting in ----------
+  function brand() { return h('div', { class: 'brand' }, h('span', { html: LOGO }), 'Mushi'); }
+  function passField(id, label, auto) {
+    return h('div', { class: 'field' }, h('label', { for: id, text: label }),
+      h('input', { id: id, type: 'password', autocomplete: auto, required: true, maxlength: 200, autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' }));
+  }
+  function gate(mode, msg) {
+    app.textContent = '';
+    var err = h('p', { class: 'err', role: 'alert', text: msg || '' }), form;
+    if (mode === 'enter') {
+      form = h('form', { class: 'form', onsubmit: function (ev) {
+        ev.preventDefault();
+        var p = document.getElementById('p1').value;
+        err.textContent = '';
+        api('mushi_load', { p_pass: p }).then(function (j) {
+          if (j && j.error) { err.textContent = j.error === 'locked' ? 'Too many wrong tries. Wait 15 minutes.' : 'That passcode is not right.'; return; }
+          S.pass = p; store('pass', p); S.data = j; start();
+        }, function () { err.textContent = 'No connection. Try again.'; });
+      } }, passField('p1', 'Passcode', 'current-password'), err, h('button', { class: 'btn main wide', type: 'submit', text: 'Open' }));
+      app.appendChild(h('div', { class: 'gate' }, brand(), form));
+      return;
+    }
+    if (mode === 'setup') {
+      var names = [1, 2].map(function (n) {
+        return h('div', { class: 'field' }, h('label', { for: 'n' + n, text: 'Player ' + n + ' code name' }),
+          h('input', { id: 'n' + n, type: 'text', maxlength: 20, required: true, autocomplete: 'off', placeholder: n === 1 ? 'Beetle' : 'Moth' }));
+      });
+      form = h('form', { class: 'form', onsubmit: function (ev) {
+        ev.preventDefault();
+        var p = document.getElementById('p1').value, p2 = document.getElementById('p2').value;
+        if (p.length < 8) { err.textContent = 'Use at least 8 characters.'; return; }
+        if (p !== p2) { err.textContent = 'The two passcodes do not match.'; return; }
+        var m = [1, 2].map(function (n) { return { name: document.getElementById('n' + n).value, emoji: BUGS[n - 1], color: n === 1 ? 'raspberry' : 'grape' }; });
+        api('mushi_setup', { p_pass: p, p_members: m }).then(function (j) {
+          if (j && j.error) { err.textContent = j.error === 'already_set_up' ? 'Someone already set this up. Reload the page.' : 'That did not work. Check the passcode.'; return; }
+          S.pass = p; store('pass', p);
+          return api('mushi_load', { p_pass: p }).then(function (d) { S.data = d; start(); });
+        }, function () { err.textContent = 'No connection. Try again.'; });
+      } },
+        h('h1', { text: 'Set up your calendar' }),
+        h('p', { class: 'note', text: 'Pick a passcode both families will share, and a code name for each player. Use made-up names, not real ones.' }),
+        passField('p1', 'New passcode (8 or more characters)', 'new-password'), passField('p2', 'Type it again', 'new-password'),
+        names, err, h('button', { class: 'btn main wide', type: 'submit', text: 'Create calendar' }));
+      app.appendChild(h('div', { class: 'gate' }, brand(), form));
+      return;
+    }
+    app.appendChild(h('div', { class: 'gate' }, brand(), h('p', { class: 'err', text: msg || '' }),
+      h('button', { class: 'btn wide', type: 'button', onclick: boot, text: 'Try again' })));
+  }
+  function who() {
+    app.textContent = '';
+    app.appendChild(h('div', { class: 'gate' }, brand(), h('h1', { text: 'Which one are you?' }),
+      h('div', { class: 'who' }, [1, 2].map(function (n) {
+        var m = member(n);
+        return h('button', { type: 'button', 'data-color': m.color, onclick: function () { S.me = n; store('me', String(n)); S.tab = 'week'; render(); } }, h('span', { text: m.emoji }), m.name);
+      })),
+      h('p', { class: 'note', text: 'This phone or tablet will remember your pick.' })));
+  }
+  function start() {
+    var me = parseInt(store('me'), 10);
+    S.me = me === 1 || me === 2 ? me : null;
+    S.tab = 'week'; S.week = sunday(today()); S.day = ymd(today());
+    render();
+  }
+  function boot() {
+    app.textContent = ''; app.appendChild(h('p', { class: 'boot', text: 'Loading…' }));
+    if (!CFG.url || !CFG.key) { gate('error', 'This copy of Mushi is missing its settings.'); return; }
+    var saved = store('pass');
+    if (saved) {
+      api('mushi_load', { p_pass: saved }).then(function (j) {
+        if (j && j.error === 'not_set_up') { store('pass', null); gate('setup'); return; }
+        if (j && j.error) { store('pass', null); gate('enter', j.error === 'locked' ? 'Too many wrong tries. Wait 15 minutes.' : ''); return; }
+        S.pass = saved; S.data = j; start();
+      }, function (e) { gate('error', e && e.status === 404 ? 'The database is not set up yet.' : 'No connection. Check the internet and try again.'); });
+      return;
+    }
+    api('mushi_status', {}).then(function (j) { gate(j && j.ready ? 'enter' : 'setup'); },
+      function (e) { gate('error', e && e.status === 404 ? 'The database is not set up yet.' : 'No connection. Check the internet and try again.'); });
+  }
+
+  // ---------- screens: main ----------
+  function render() {
+    if (!S.data) return;
+    if (!S.me) { who(); return; }
+    var me = member(S.me), body;
+    if (S.tab === 'mine') body = viewMine();
+    else if (S.tab === 'count') body = viewCount();
+    else if (S.tab === 'more') body = viewMore();
+    else body = viewWeek();
+    var y = window.scrollY;
+    app.textContent = '';
+    add(app, [
+      h('header', { class: 'top' }, brand(),
+        h('button', { class: 'me', type: 'button', 'data-color': me.color, 'aria-label': 'You are ' + me.name + '. Open settings.', onclick: function () { go('more'); } },
+          h('span', { text: me.emoji }), h('span', { text: me.name }))),
+      body,
+      h('nav', { class: 'tabs', 'aria-label': 'Sections' }, [['week', '🗓️', 'Week'], ['mine', '✏️', 'My times'], ['count', '⏳', 'Countdowns'], ['more', '⚙️', 'Settings']].map(function (t) {
+        return h('button', { type: 'button', 'aria-current': S.tab === t[0] ? 'page' : null, onclick: function () { go(t[0]); } }, h('span', { text: t[1], 'aria-hidden': 'true' }), t[2]);
+      }))
+    ]);
+    window.scrollTo(0, y);
+  }
+  function go(tab) { S.tab = tab; render(); window.scrollTo(0, 0); }
+
+  function viewWeek() {
+    var me = member(S.me), o = other(), t = today(), tKey = ymd(t), nf = nextFree(), hero;
+    var mineCount = S.data.blocks.filter(function (b) { return b.slot === S.me; }).length;
+    var pair = h('div', { class: 'pair', 'aria-hidden': 'true' }, h('i', { 'data-color': me.color, text: me.emoji }), h('i', { 'data-color': o.color, text: o.emoji }));
+    if (!mineCount) {
+      hero = h('section', { class: 'next' }, pair, h('div', { class: 'day', text: 'Add your busy times first' }),
+        h('p', { class: 'size', text: 'Classes, practice, trips. Mushi shows when you and ' + o.name + ' are both free.' }),
+        h('div', { class: 'row' }, h('button', { class: 'btn main', type: 'button', onclick: function () { editBlock(null); }, text: 'Add a busy time' })));
+    } else if (!nf) {
+      hero = h('section', { class: 'next' }, pair, h('div', { class: 'day', text: 'No shared free time in the next 4 weeks' }),
+        h('p', { class: 'size', text: 'Check the week below, or change your free hours in Settings.' }));
+    } else {
+      var rel = ymd(nf.d) === tKey ? 'Today' : ymd(nf.d) === ymd(addDays(t, 1)) ? 'Tomorrow' : longDate(nf.d);
+      hero = h('section', { class: 'next' },
+        h('div', { class: 'row between' }, h('h2', { text: 'Next time you’re both free' }), pair),
+        h('div', { class: 'day', text: rel + (rel === 'Today' || rel === 'Tomorrow' ? ', ' + MO[nf.d.getMonth()] + ' ' + nf.d.getDate() : '') }),
+        h('div', { class: 'when' }, h('span', { class: 'hl', text: span(nf.s, nf.e) })),
+        h('p', { class: 'size', text: dur(nf.e - nf.s) + ', ' + sizeWord(nf.e - nf.s) }),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn main', type: 'button', onclick: function () { ask(nf.d, nf.s, nf.e); }, text: 'Ask a parent' }),
+          h('button', { class: 'link', type: 'button', onclick: function () { S.week = sunday(nf.d); S.day = ymd(nf.d); render(); }, text: 'Show that day' })));
+    }
+
+    var s = S.data.settings, g0 = Math.min(s.wk_start, s.we_start), g1 = Math.max(s.wk_end, s.we_end), total = g1 - g0;
+    function pct(m) { return (Math.max(0, Math.min(total, m - g0)) / total * 100) + '%'; }
+    function box(cls, a, b, color) {
+      return h('div', { class: cls, 'data-color': color || null, css: { top: pct(a), height: 'calc(' + pct(b) + ' - ' + pct(a) + ')' } });
+    }
+    var cols = [], i;
+    for (i = 0; i < 7; i++) (function (d) {
+      var key = ymd(d), w = windowFor(d), lanes = h('div', { class: 'lanes' }), fr = freeOn(d);
+      if (w[0] > g0) lanes.appendChild(box('off', g0, w[0]));
+      if (w[1] < g1) lanes.appendChild(box('off', w[1], g1));
+      fr.forEach(function (f) { lanes.appendChild(box('band', f[0], f[1])); });
+      blocksOn(S.me, d).forEach(function (x) { if (x.e > w[0] && x.s < w[1]) lanes.appendChild(box('busy a', Math.max(x.s, w[0]), Math.min(x.e, w[1]), me.color)); });
+      blocksOn(o.slot, d).forEach(function (x) { if (x.e > w[0] && x.s < w[1]) lanes.appendChild(box('busy b', Math.max(x.s, w[0]), Math.min(x.e, w[1]), o.color)); });
+      var label = longDate(d) + ': ' + (fr.length ? 'both free ' + fr.map(function (f) { return span(f[0], f[1]); }).join(' and ') : 'no shared free time');
+      cols.push(h('button', { type: 'button', class: 'col' + (key === tKey ? ' today' : '') + (key === S.day ? ' sel' : '') + (key < tKey ? ' past' : ''), 'aria-label': label, 'aria-pressed': key === S.day ? 'true' : 'false',
+        onclick: function () { S.day = key; render(); } }, h('div', { class: 'hd' }, WD[d.getDay()].charAt(0), h('b', { text: String(d.getDate()) })), lanes));
+    })(addDays(S.week, i));
+
+    var a = S.week, z = addDays(S.week, 6);
+    var title = MO[a.getMonth()] + ' ' + a.getDate() + ' – ' + (a.getMonth() === z.getMonth() ? '' : MO[z.getMonth()] + ' ') + z.getDate();
+    function shift(n) { S.week = addDays(S.week, n * 7); var keep = parse(S.day).getDay(); S.day = ymd(addDays(S.week, keep)); render(); }
+
+    var sel = parse(S.day), selFree = freeOn(sel, S.day === tKey ? Math.ceil(nowMin() / 5) * 5 : 0), panel;
+    var past = S.day < tKey;
+    var busyItems = [];
+    [S.me, o.slot].forEach(function (slot) {
+      var m = member(slot);
+      blocksOn(slot, sel, true).forEach(function (x) {
+        var inner = [h('span', { class: 'dot', 'data-color': m.color, text: x.b.emoji || m.emoji }),
+          h('span', { class: 'tx' }, h('b', { text: (x.b.label || 'Busy') }), h('small', { text: m.name + ', ' + timeText(x.b) + (x.skipped ? ', not happening this day' : '') }))];
+        busyItems.push(h('li', {}, slot === S.me
+          ? h('button', { type: 'button', class: 'item' + (x.skipped ? ' skipped' : ''), onclick: function () { blockMenu(x.b, S.day, x.skipped); } }, inner)
+          : h('div', { class: 'item' + (x.skipped ? ' skipped' : '') }, inner)));
+      });
+    });
+    panel = h('section', { class: 'panel' }, h('h2', { text: longDate(sel) }),
+      h('h3', { text: 'Both free' }),
+      selFree.length && !past ? h('ul', { class: 'list' }, selFree.map(function (f) {
+        return h('li', {}, h('div', { class: 'item free' }, h('span', { class: 'tx' }, h('b', { text: span(f[0], f[1]) }), h('small', { text: dur(f[1] - f[0]) + ', ' + sizeWord(f[1] - f[0]) })),
+          h('button', { class: 'btn', type: 'button', onclick: function () { ask(sel, f[0], f[1]); }, text: 'Ask' })));
+      })) : h('p', { class: 'empty', text: past ? 'This day is over.' : 'No time when you are both free.' }),
+      h('h3', { text: 'Busy' }),
+      busyItems.length ? h('ul', { class: 'list' }, busyItems) : h('p', { class: 'empty', text: 'Nothing on this day.' }),
+      past ? null : h('button', { class: 'btn quiet wide', type: 'button', onclick: function () { editBlock(null, S.day); }, text: 'Add a busy time on this day' }));
+
+    return h('main', { class: 'panel' }, hero,
+      h('div', { class: 'weeknav' },
+        h('button', { class: 'btn', type: 'button', 'aria-label': 'Earlier week', onclick: function () { shift(-1); }, text: '‹' }),
+        h('h2', { text: title }),
+        ymd(S.week) !== ymd(sunday(t)) ? h('button', { class: 'btn quiet', type: 'button', onclick: function () { S.week = sunday(t); S.day = tKey; render(); }, text: 'Today' }) : null,
+        h('button', { class: 'btn', type: 'button', 'aria-label': 'Later week', onclick: function () { shift(1); }, text: '›' })),
+      h('div', { class: 'week' }, cols),
+      h('div', { class: 'legend' },
+        h('span', {}, h('i', { 'data-color': me.color }), 'You'),
+        h('span', {}, h('i', { 'data-color': o.color }), o.name),
+        h('span', {}, h('i', { class: 'f' }), 'Both free')),
+      panel);
+  }
+
+  function blockRow(b, m, mine) {
+    var inner = [h('span', { class: 'dot', 'data-color': m.color, text: b.emoji || m.emoji }),
+      h('span', { class: 'tx' }, h('b', { text: b.label || 'Busy' }), h('small', { text: repeatText(b) + ', ' + timeText(b) }))];
+    return h('li', {}, mine ? h('button', { type: 'button', class: 'item', onclick: function () { editBlock(b); } }, inner) : h('div', { class: 'item' }, inner));
+  }
+  function viewMine() {
+    var me = member(S.me), o = other(), tKey = ymd(today());
+    function part(slot, kind) {
+      return S.data.blocks.filter(function (b) { return b.slot === slot && b.kind === kind && (kind === 'weekly' || (b.end_date || b.start_date) >= tKey); })
+        .sort(function (a, b) { return kind === 'weekly' ? (a.days[0] - b.days[0]) || (a.start_min - b.start_min) : a.start_date < b.start_date ? -1 : 1; });
+    }
+    var wk = part(S.me, 'weekly'), dt = part(S.me, 'dated'), ow = part(o.slot, 'weekly'), od = part(o.slot, 'dated');
+    return h('main', { class: 'panel' }, h('h2', { text: 'My busy times' }),
+      h('button', { class: 'btn main wide', type: 'button', onclick: function () { editBlock(null); }, text: 'Add a busy time' }),
+      h('h3', { text: 'Every week' }),
+      wk.length ? h('ul', { class: 'list' }, wk.map(function (b) { return blockRow(b, me, true); })) : h('p', { class: 'empty', text: 'Nothing yet. Add classes and practices here.' }),
+      h('h3', { text: 'Single days and trips' }),
+      dt.length ? h('ul', { class: 'list' }, dt.map(function (b) { return blockRow(b, me, true); })) : h('p', { class: 'empty', text: 'Nothing coming up.' }),
+      h('h3', { text: 'What ' + o.name + ' added' }),
+      ow.length + od.length ? h('ul', { class: 'list' }, ow.concat(od).map(function (b) { return blockRow(b, o, false); })) : h('p', { class: 'empty', text: o.name + ' has not added anything yet.' }));
+  }
+
+  function viewCount() {
+    var t = today(), tKey = ymd(t);
+    var ev = (S.data.events || []).filter(function (e) { return e.day >= tKey; });
+    return h('main', { class: 'panel' }, h('h2', { text: 'Countdowns' }),
+      h('button', { class: 'btn main wide', type: 'button', onclick: function () { editEvent(null); }, text: 'Add a countdown' }),
+      ev.length ? h('ul', { class: 'list' }, ev.map(function (e) {
+        var n = Math.round((parse(e.day) - t) / 86400000);
+        return h('li', {}, h('button', { type: 'button', class: 'item', onclick: function () { editEvent(e); } },
+          h('span', { class: 'dot', 'data-color': 'sunflower', text: e.emoji || '⭐' }),
+          h('span', { class: 'tx' }, h('b', { text: e.title }), h('small', { text: shortDate(parse(e.day)) })),
+          h('span', { class: 'big', text: n === 0 ? 'Today!' : n === 1 ? 'Tomorrow' : n + ' days' })));
+      })) : h('p', { class: 'empty', text: 'Count down to a sleepover, a show, a birthday. Both of you can see these.' }));
+  }
+
+  function viewMore() {
+    var me = member(S.me), s = S.data.settings, err = h('p', { class: 'err', role: 'alert' });
+    var profile = h('form', { class: 'form', onsubmit: function (ev) {
+      ev.preventDefault();
+      var f = ev.target;
+      change('mushi_save_member', { p_slot: S.me, p_name: f.elements.nick.value, p_emoji: f.elements.emoji.value, p_color: f.elements.color.value }, 'Saved');
+    } },
+      h('div', { class: 'field' }, h('label', { for: 'nm', text: 'Code name' }), h('input', { id: 'nm', name: 'nick', type: 'text', maxlength: 20, required: true, value: me.name, autocomplete: 'off' })),
+      h('div', { class: 'field' }, h('span', { class: 'lab', text: 'Your bug' }), chips('emoji', BUGS, me.emoji, 'emoji')),
+      h('div', { class: 'field' }, h('span', { class: 'lab', text: 'Your color' }), chips('color', COLORS, me.color, 'color')),
+      h('button', { class: 'btn main', type: 'submit', text: 'Save changes' }));
+    var hours = h('form', { class: 'form', onsubmit: function (ev) {
+      ev.preventDefault();
+      var f = ev.target, v = { wk_start: mins(f.a.value), wk_end: mins(f.b.value), we_start: mins(f.c.value), we_end: mins(f.d.value) };
+      if (v.wk_end - v.wk_start < 60 || v.we_end - v.we_start < 60) { err.textContent = 'Each day needs at least one hour.'; return; }
+      err.textContent = '';
+      change('mushi_save_settings', { p_settings: v }, 'Saved');
+    } },
+      h('p', { class: 'note', text: 'Mushi only looks for shared free time inside these hours. This changes it for both of you.' }),
+      h('div', { class: 'two' }, timeField('a', 'Weekdays from', s.wk_start), timeField('b', 'until', s.wk_end)),
+      h('div', { class: 'two' }, timeField('c', 'Weekends from', s.we_start), timeField('d', 'until', s.we_end)),
+      err, h('button', { class: 'btn main', type: 'submit', text: 'Save hours' }));
+    return h('main', { class: 'panel' }, h('h2', { text: 'Settings' }),
+      h('h3', { text: 'You' }), profile,
+      h('h3', { text: 'Free hours' }), hours,
+      h('h3', { text: 'This device' }),
+      h('button', { class: 'btn wide', type: 'button', onclick: function () { S.me = null; store('me', null); render(); }, text: 'Switch player' }),
+      h('button', { class: 'btn wide', type: 'button', onclick: function () { S.pass = null; S.data = null; S.me = null; store('pass', null); gate('enter'); }, text: 'Lock this device' }),
+      h('button', { class: 'btn wide', type: 'button', onclick: changePass, text: 'Change the passcode' }),
+      h('p', { class: 'note', text: 'To put Mushi on your Home Screen: open the browser’s share or menu button and choose Add to Home Screen.' }));
+  }
+
+  // ---------- form pieces ----------
+  function chips(name, values, current, kind, type) {
+    return h('div', { class: 'chips ' + (kind || ''), role: 'group' }, values.map(function (v) {
+      var val = typeof v === 'object' ? v[0] : v, lab = typeof v === 'object' ? v[1] : v;
+      var on = Array.isArray(current) ? current.indexOf(val) >= 0 : current === val;
+      return h('label', {}, h('input', { type: type || 'radio', name: name, value: String(val), checked: on, 'aria-label': kind === 'color' ? lab : null }),
+        h('span', { 'data-color': kind === 'color' ? val : null, text: kind === 'color' ? '' : lab }));
+    }));
+  }
+  function timeField(name, label, value) {
+    return h('div', { class: 'field' }, h('label', { for: 't_' + name, text: label }), h('input', { id: 't_' + name, name: name, type: 'time', step: 300, required: true, value: hhmm(value) }));
+  }
+  function openDlg(title, body) {
+    dlg.textContent = '';
+    add(dlg, [h('h2', { text: title }), body]);
+    if (!dlg.open) { if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', ''); }
+  }
+  function closeDlg() { if (dlg.open && dlg.close) dlg.close(); else dlg.removeAttribute('open'); }
+  dlg.addEventListener('click', function (e) {
+    if (e.target !== dlg) return;
+    var r = dlg.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closeDlg();
+  });
+
+  function editBlock(b, day) {
+    var isNew = !b, err = h('p', { class: 'err', role: 'alert' });
+    b = b || { kind: day ? 'dated' : 'weekly', days: [], start_date: day || ymd(today()), end_date: day || ymd(today()), all_day: false, start_min: 960, end_min: 1020, label: '', emoji: '' };
+    var weekly = h('div', { class: 'field' }, h('span', { class: 'lab', text: 'Which days' }), chips('days', WD.map(function (w, i) { return [i, w]; }), b.days, '', 'checkbox'));
+    var dated = h('div', { class: 'two' },
+      h('div', { class: 'field' }, h('label', { for: 'sd', text: 'First day' }), h('input', { id: 'sd', name: 'sd', type: 'date', value: b.start_date || ymd(today()) })),
+      h('div', { class: 'field' }, h('label', { for: 'ed', text: 'Last day' }), h('input', { id: 'ed', name: 'ed', type: 'date', value: b.end_date || b.start_date || ymd(today()) })));
+    var times = h('div', { class: 'two' }, timeField('s', 'Starts', b.start_min), timeField('e', 'Ends', b.end_min));
+    function sync(f) {
+      var k = f.kind.value;
+      weekly.hidden = k !== 'weekly'; dated.hidden = k !== 'dated'; times.hidden = f.all.checked;
+    }
+    var form = h('form', { class: 'form', onchange: function (ev) {
+      var f = ev.currentTarget;
+      if (ev.target.name === 'sd' && f.ed.value < f.sd.value) f.ed.value = f.sd.value;
+      sync(f);
+    }, onsubmit: function (ev) {
+      ev.preventDefault();
+      var f = ev.target, kind = f.kind.value, all = f.all.checked;
+      var days = Array.prototype.filter.call(f.querySelectorAll('input[name="days"]'), function (c) { return c.checked; }).map(function (c) { return +c.value; });
+      var s = mins(f.s.value), e = mins(f.e.value);
+      if (kind === 'weekly' && !days.length) { err.textContent = 'Pick at least one day.'; return; }
+      if (kind === 'dated' && (!f.sd.value || (f.ed.value && f.ed.value < f.sd.value))) { err.textContent = 'The last day comes before the first day.'; return; }
+      if (!all && (s == null || e == null || e <= s)) { err.textContent = 'The end time needs to be after the start time.'; return; }
+      var em = f.querySelector('input[name="icon"]:checked');
+      var out = { id: b.id || null, slot: S.me, kind: kind, days: days, all_day: all, start_min: all ? 0 : s, end_min: all ? 1440 : e,
+        start_date: kind === 'dated' ? f.sd.value : null, end_date: kind === 'dated' ? (f.ed.value || f.sd.value) : null,
+        label: f.elements.label.value, emoji: em ? em.value : '' };
+      closeDlg();
+      change('mushi_save_block', { p_block: out }, 'Saved');
+    } },
+      h('div', { class: 'field' }, h('label', { for: 'lb', text: 'What is it? (use a nickname, not a place)' }), h('input', { id: 'lb', name: 'label', type: 'text', maxlength: 30, value: b.label || '', placeholder: 'Dance', autocomplete: 'off' })),
+      h('div', { class: 'field' }, h('span', { class: 'lab', text: 'Sticker' }), chips('icon', ICONS, b.emoji, 'emoji')),
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'How often' },
+        h('label', {}, h('input', { type: 'radio', name: 'kind', value: 'weekly', checked: b.kind === 'weekly' }), h('span', { text: 'Every week' })),
+        h('label', {}, h('input', { type: 'radio', name: 'kind', value: 'dated', checked: b.kind === 'dated' }), h('span', { text: 'One day or a trip' }))),
+      weekly, dated,
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'all', checked: !!b.all_day }), 'All day'),
+      times, err,
+      h('button', { class: 'btn main wide', type: 'submit', text: isNew ? 'Add busy time' : 'Save changes' }),
+      isNew ? null : h('button', { class: 'btn danger wide', type: 'button', onclick: function () { closeDlg(); change('mushi_delete_block', { p_id: b.id }, 'Deleted'); }, text: 'Delete this' }),
+      h('button', { class: 'btn quiet wide', type: 'button', onclick: closeDlg, text: 'Cancel' }));
+    openDlg(isNew ? 'Add a busy time' : 'Change busy time', form);
+    sync(form);
+  }
+
+  function blockMenu(b, day, isSkipped) {
+    var d = parse(day);
+    openDlg((b.label || 'Busy') + ', ' + shortDate(d), h('div', { class: 'form' },
+      b.kind === 'weekly' ? h('button', { class: 'btn wide', type: 'button', onclick: function () {
+        closeDlg(); change('mushi_set_skip', { p_block: b.id, p_day: day, p_on: !isSkipped }, isSkipped ? 'Put back' : 'Marked as not happening');
+      }, text: isSkipped ? 'It is happening after all' : 'Not happening on ' + shortDate(d) }) : null,
+      h('button', { class: 'btn wide', type: 'button', onclick: function () { editBlock(b); }, text: b.kind === 'weekly' ? 'Change it for every week' : 'Change it' }),
+      h('button', { class: 'btn quiet wide', type: 'button', onclick: closeDlg, text: 'Cancel' })));
+  }
+
+  function editEvent(e) {
+    var isNew = !e, err = h('p', { class: 'err', role: 'alert' });
+    e = e || { title: '', emoji: '🎉', day: ymd(addDays(today(), 7)) };
+    openDlg(isNew ? 'Add a countdown' : 'Change countdown', h('form', { class: 'form', onsubmit: function (ev) {
+      ev.preventDefault();
+      var f = ev.target, em = f.querySelector('input[name="icon"]:checked');
+      if (!f.elements.ttl.value.trim() || !f.elements.day.value) { err.textContent = 'Give it a name and a date.'; return; }
+      closeDlg();
+      change('mushi_save_event', { p_event: { id: e.id || null, title: f.elements.ttl.value, emoji: em ? em.value : '', day: f.elements.day.value } }, 'Saved');
+    } },
+      h('div', { class: 'field' }, h('label', { for: 'et', text: 'What are you counting down to?' }), h('input', { id: 'et', name: 'ttl', type: 'text', maxlength: 40, required: true, value: e.title, placeholder: 'Sleepover', autocomplete: 'off' })),
+      h('div', { class: 'field' }, h('span', { class: 'lab', text: 'Sticker' }), chips('icon', PARTY, e.emoji, 'emoji')),
+      h('div', { class: 'field' }, h('label', { for: 'edy', text: 'Date' }), h('input', { id: 'edy', name: 'day', type: 'date', required: true, value: e.day })),
+      err,
+      h('button', { class: 'btn main wide', type: 'submit', text: isNew ? 'Add countdown' : 'Save changes' }),
+      isNew ? null : h('button', { class: 'btn danger wide', type: 'button', onclick: function () { closeDlg(); change('mushi_delete_event', { p_id: e.id }, 'Deleted'); }, text: 'Delete this' }),
+      h('button', { class: 'btn quiet wide', type: 'button', onclick: closeDlg, text: 'Cancel' })));
+  }
+
+  function changePass() {
+    var err = h('p', { class: 'err', role: 'alert' });
+    openDlg('Change the passcode', h('form', { class: 'form', onsubmit: function (ev) {
+      ev.preventDefault();
+      var a = document.getElementById('np1').value, b = document.getElementById('np2').value;
+      if (a.length < 8) { err.textContent = 'Use at least 8 characters.'; return; }
+      if (a !== b) { err.textContent = 'The two passcodes do not match.'; return; }
+      api('mushi_change_pass', { p_pass: S.pass, p_new: a }).then(function (j) {
+        if (j && j.error) { err.textContent = 'That did not work.'; return; }
+        S.pass = a; store('pass', a); closeDlg(); toast('Passcode changed');
+      }, function () { err.textContent = 'No connection. Try again.'; });
+    } },
+      h('p', { class: 'note', text: 'Everyone else will need the new passcode the next time they open Mushi.' }),
+      passField('np1', 'New passcode (8 or more characters)', 'new-password'), passField('np2', 'Type it again', 'new-password'), err,
+      h('button', { class: 'btn main wide', type: 'submit', text: 'Change passcode' }),
+      h('button', { class: 'btn quiet wide', type: 'button', onclick: closeDlg, text: 'Cancel' })));
+  }
+
+  // ---------- keep fresh ----------
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(true); });
+  setInterval(function () { if (!document.hidden) refresh(true); }, 90000);
+
+  boot();
+})();

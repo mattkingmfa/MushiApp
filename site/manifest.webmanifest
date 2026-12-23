@@ -1,0 +1,12 @@
+{
+  "name": "Mushi",
+  "short_name": "Mushi",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#EEF2FF",
+  "theme_color": "#EEF2FF",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

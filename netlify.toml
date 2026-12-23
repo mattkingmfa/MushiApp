@@ -1,4 +1,6 @@
 # Only the "site" folder is published. Nothing is built.
+# Inline script and style are allowed only because the host's own badge, which is
+# part of the free plan, is injected inline. The app itself uses neither.
 [build]
   publish = "site"
 
@@ -10,5 +12,5 @@
     X-Content-Type-Options = "nosniff"
     X-Frame-Options = "DENY"
     Permissions-Policy = "camera=(), microphone=(), geolocation=(), interest-cohort=()"
-    Content-Security-Policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; connect-src https://mrlesdznxsemfbpsjilr.supabase.co; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    Content-Security-Policy = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; connect-src https://mrlesdznxsemfbpsjilr.supabase.co; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     Cache-Control = "no-cache"

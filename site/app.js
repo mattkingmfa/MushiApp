@@ -62,24 +62,24 @@
     var c = rgbOf(hex).map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
     return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 0.3 ? '#1B1F4B' : '#FFFFFF';
   }
+  // Naming a colour: compare it with every named colour in colornames.js and take the closest,
+  // measured in OKLab, a colour space where distance matches how different two colours look.
+  var NAMED = null;
+  function labOf(hex) {
+    var c = rgbOf(hex).map(function (v) { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    var l = Math.cbrt(0.4122214708 * c[0] + 0.5363325363 * c[1] + 0.0514459929 * c[2]);
+    var m = Math.cbrt(0.2119034982 * c[0] + 0.6806995451 * c[1] + 0.1073969566 * c[2]);
+    var q = Math.cbrt(0.0883024619 * c[0] + 0.2817188376 * c[1] + 0.6299787005 * c[2]);
+    return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * q, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * q, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * q];
+  }
   function colorName(hex) {
-    var c = rgbOf(hex), mx = Math.max(c[0], c[1], c[2]), mn = Math.min(c[0], c[1], c[2]), l = (mx + mn) / 510, d = mx - mn, hue = 0;
-    var sat = d === 0 ? 0 : d / 255 / (1 - Math.abs(2 * l - 1));
-    if (d) hue = mx === c[0] ? ((c[1] - c[2]) / d) % 6 : mx === c[1] ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4;
-    hue = (hue * 60 + 360) % 360;
-    if (sat < 0.2) return l > 0.7 ? 'Cloud gray' : l > 0.38 ? 'Storm gray' : 'Midnight';
-    if (sat < 0.42) return hue < 70 || hue >= 345 ? 'Sandcastle' : hue < 200 ? 'Sage' : hue < 290 ? 'Stormy blue' : 'Dusty rose';
-    if (hue < 15 || hue >= 345) return l > 0.72 ? 'Bubblegum' : l > 0.55 ? 'Coral' : 'Cherry red';
-    if (hue < 40) return l < 0.4 ? 'Cocoa' : 'Sunset orange';
-    if (hue < 65) return 'Honey yellow';
-    if (hue < 95) return 'Lime zest';
-    if (hue < 140) return 'Leaf green';
-    if (hue < 175) return 'Mint';
-    if (hue < 200) return 'Sea glass';
-    if (hue < 250) return 'Sky blue';
-    if (hue < 290) return 'Galaxy purple';
-    if (hue < 325) return 'Orchid';
-    return 'Berry pink';
+    if (!NAMED) NAMED = String(window.MUSHI_COLORS || '').split(';').map(function (e) { var p = e.split('|'); return isHex('#' + p[1]) ? { n: p[0], l: labOf('#' + p[1]) } : null; }).filter(Boolean);
+    var q = labOf(hex), best = 'A brand new color', bd = Infinity, i, d, a;
+    for (i = 0; i < NAMED.length; i++) {
+      a = NAMED[i].l; d = (q[0] - a[0]) * (q[0] - a[0]) + (q[1] - a[1]) * (q[1] - a[1]) + (q[2] - a[2]) * (q[2] - a[2]);
+      if (d < bd) { bd = d; best = NAMED[i].n; }
+    }
+    return best;
   }
   // The two-circle mark, drawn from the two players' colours.
   function venn(c1, c2) {

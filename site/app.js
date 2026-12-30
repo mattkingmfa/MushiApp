@@ -174,10 +174,14 @@
     if (S.busy) return Promise.resolve(false);
     S.busy = true;
     args.p_pass = S.pass;
+    var had = {};
+    ((S.data && S.data.requests) || []).forEach(function (r) { had[r.id] = 1; });
     return api(fn, args).then(function (j) {
       S.busy = false;
       if (j && j.error) { fail(j.error); return false; }
       if (j && j.members) S.data = j;
+      if (fn === 'mushi_request_send') (j.requests || []).forEach(function (r) { if (!had[r.id]) tellOther(r.id); });
+      if (fn === 'mushi_request_act' && args.p_action !== 'seen') tellOther(args.p_id);
       render();
       if (okMsg) toast(okMsg);
       return true;
@@ -199,6 +203,83 @@
       S.data = j;
       if (!dlg.open && JSON.stringify(j) !== before) render();
     }, function () { if (!quiet) toast('No connection.'); });
+  }
+
+  // ---------- notifications ----------
+  function push(body) {
+    body.pass = S.pass;
+    return fetch('/api/push', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', keepalive: true })
+      .then(function (r) { return r.json(); }).then(function (j) { if (!j || j.error) throw new Error(j && j.error || 'failed'); return j; });
+  }
+  function tellOther(id) { push({ action: 'event', id: id }).catch(function () {}); }
+  function canPush() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
+  function pushOn() { return canPush() && Notification.permission === 'granted' && store('push') === '1'; }
+  function bytes(b64) {
+    var t = atob((b64 + '==='.slice((b64.length + 3) % 4)).replace(/-/g, '+').replace(/_/g, '/')), out = new Uint8Array(t.length), i;
+    for (i = 0; i < t.length; i++) out[i] = t.charCodeAt(i);
+    return out;
+  }
+  function currentSub() { return navigator.serviceWorker.getRegistration().then(function (r) { return r ? r.pushManager.getSubscription() : null; }); }
+  // Ties this device to whoever is signed in on it. Safe to repeat: it also repairs an expired link.
+  function linkPush() {
+    return navigator.serviceWorker.register('sw.js').then(function () { return navigator.serviceWorker.ready; }).then(function (reg) {
+      return reg.pushManager.getSubscription().then(function (sub) {
+        return sub || push({ action: 'key' }).then(function (j) { return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(j.key) }); });
+      });
+    }).then(function (sub) { return push({ action: 'on', slot: S.me, sub: sub.toJSON() }).then(function () { store('push', '1'); return sub; }); });
+  }
+  function keepPush() { if (S.me && S.pass && pushOn()) linkPush().catch(function () {}); }
+  function dropPush() {      // call before the passcode is cleared
+    if (store('push') !== '1' || !canPush()) return;
+    store('push', null);
+    var pass = S.pass;
+    currentSub().then(function (sub) {
+      if (!sub) return;
+      fetch('/api/push', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'off', pass: pass, endpoint: sub.endpoint }) }).catch(function () {});
+      return sub.unsubscribe();
+    }).catch(function () {});
+  }
+  function pushBox() {
+    var box = h('div', { class: 'form' });
+    function draw(msg) {
+      box.textContent = '';
+      var note = h('p', { class: 'note', role: 'status', text: msg || '' });
+      if (!canPush()) { add(box, h('p', { class: 'note', text: 'To get notifications, open this from its Home Screen icon. On an iPhone they only work there.' })); return; }
+      if (Notification.permission === 'denied') { add(box, h('p', { class: 'note', text: 'Notifications are blocked for this app. Turn them on in this device’s Settings, under Notifications, then come back.' })); return; }
+      if (pushOn()) {
+        add(box, [h('p', { class: 'note', text: 'On. This device hears about ' + other().name + '’s requests and answers. It stays quiet from 8 PM to 8 AM, and anything sent overnight arrives at 8 AM.' }),
+          h('button', { class: 'btn wide', type: 'button', onclick: function () {
+            note.textContent = 'Sending…';
+            currentSub().then(function (sub) { return push({ action: 'test', endpoint: sub ? sub.endpoint : '' }); })
+              .then(function (j) { note.textContent = j.sent ? 'Sent. It should show up in a few seconds.' : 'It did not go through. Turn notifications off and on again.'; },
+                function () { note.textContent = 'It did not go through. Turn notifications off and on again.'; });
+          }, text: 'Send me a test' }),
+          h('button', { class: 'btn quiet wide', type: 'button', onclick: function () { dropPush(); draw('Notifications are off on this device.'); }, text: 'Turn off notifications' }), note]);
+        return;
+      }
+      add(box, [h('p', { class: 'note', text: 'Hear about it when ' + other().name + ' asks for a call or meetup, or answers you.' }),
+        h('button', { class: 'btn main wide', type: 'button', onclick: function (ev) {
+          var b = ev.currentTarget; b.disabled = true; note.textContent = 'Turning on…';
+          Promise.resolve(Notification.requestPermission()).then(function (p) {
+            if (p !== 'granted') { draw('Notifications were not allowed.'); return; }
+            return linkPush().then(function () { draw(); toast('Notifications are on'); });
+          }).catch(function () { draw('That did not work. Check the connection and try again.'); });
+        }, text: 'Turn on notifications' }), note]);
+    }
+    draw();
+    return box;
+  }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (e) {
+    var d = e.data || {};
+    if (!S.data || !S.me) return;
+    if (d.type === 'fresh') refresh(true);
+    if (d.type === 'open') openFromNotice(d.day);
+  });
+  function openFromNotice(day) {
+    api('mushi_load', { p_pass: S.pass }).then(function (j) { if (j && j.members) S.data = j; }, function () {}).then(function () {
+      if (dlg.open) hideDlg();
+      if (/^\d{4}-\d\d-\d\d$/.test(day || '')) showDay(parse(day)); else go('cal');
+    });
   }
 
   // ---------- working out who is busy and when both are free ----------
@@ -330,7 +411,7 @@
     app.appendChild(h('div', { class: 'gate' }, brand(), h('h1', { text: 'Which one are you?' }),
       h('div', { class: 'who' }, [1, 2].map(function (n) {
         var m = member(n);
-        return h('button', { type: 'button', 'data-color': m.color, onclick: function () { S.me = n; store('me', String(n)); S.tab = 'cal'; render(); } }, h('span', { text: m.emoji }), m.name);
+        return h('button', { type: 'button', 'data-color': m.color, onclick: function () { S.me = n; store('me', String(n)); S.tab = 'cal'; render(); keepPush(); } }, h('span', { text: m.emoji }), m.name);
       })),
       h('p', { class: 'note', text: 'This phone or tablet will remember your pick.' })));
   }
@@ -339,7 +420,9 @@
     S.me = me === 1 || me === 2 ? me : null;
     S.shade = savedShade(); S.shadeAt = 0; loadShade(0);
     S.tab = location.hash === '#tools' ? 'tools' : 'cal'; S.view = store('view') === 'week' ? 'week' : 'month'; S.week = sunday(today()); S.day = ymd(today()); S.month = new Date(today().getFullYear(), today().getMonth(), 1);
-    render();
+    var from = /^#day-(\d{4}-\d\d-\d\d)$/.exec(location.hash);
+    if (from) { history.replaceState(null, '', location.pathname); if (S.me) { showDay(parse(from[1])); keepPush(); return; } }
+    render(); keepPush();
   }
   function boot() {
     app.textContent = ''; app.appendChild(h('p', { class: 'boot', text: 'Loading…' }));
@@ -412,7 +495,7 @@
         h('label', {}, h('input', { type: 'radio', name: 'kind', value: 'meetup', checked: kind === 'meetup' }), h('span', { text: '⭐ Meetup' }))),
       h('div', { class: 'field' }, h('label', { for: 'rq_d', text: 'Day' }), h('input', { id: 'rq_d', name: 'day', type: 'date', required: true, min: ymd(today()), value: ymd(d) })),
       h('div', { class: 'two' }, timeField('s', 'From', s), timeField('e', 'Until', e)),
-      h('p', { class: 'note', text: o.name + ' sees this the next time they open the app, and can agree or suggest another time.' }),
+      h('p', { class: 'note', text: o.name + ' sees this in the app, and gets a notification if they turned those on. They can agree or suggest another time.' }),
       err,
       h('button', { class: 'btn main wide', type: 'submit', text: r ? 'Send new time' : 'Send to ' + o.name }),
       h('button', { class: 'btn quiet wide', type: 'button', onclick: closeDlg, text: 'Cancel' })));
@@ -795,8 +878,9 @@
         h('button', { class: 'btn', type: 'button', onclick: function () { S.me = null; store('me', null); render(); }, text: 'Switch' }))),
       h('h3', { text: 'Your name and look' }), profile,
       h('h3', { text: 'Free hours' }), hours,
+      h('h3', { text: 'Notifications' }), pushBox(),
       h('h3', { text: 'This device' }),
-      h('button', { class: 'btn wide', type: 'button', onclick: function () { S.pass = null; S.data = null; S.me = null; S.shade = null; store('pass', null); store('shade', null); gate('enter'); }, text: 'Lock this device' }),
+      h('button', { class: 'btn wide', type: 'button', onclick: function () { dropPush(); S.pass = null; S.data = null; S.me = null; S.shade = null; store('pass', null); store('shade', null); gate('enter'); }, text: 'Lock this device' }),
       h('button', { class: 'btn wide', type: 'button', onclick: changePass, text: 'Change the passcode' }),
       h('p', { class: 'note', text: 'To put this on your Home Screen: open the browser’s share or menu button and choose Add to Home Screen.' }));
   }
@@ -1009,9 +1093,10 @@
       api('mushi_change_pass', { p_pass: S.pass, p_new: a }).then(function (j) {
         if (j && j.error) { err.textContent = 'That did not work.'; return; }
         S.pass = a; store('pass', a); closeDlg(); toast('Passcode changed');
+        Promise.resolve(canPush() ? currentSub() : null).catch(function () { return null; }).then(function (sub) { return push({ action: 'only', endpoint: sub ? sub.endpoint : '' }); }).catch(function () {});
       }, function () { err.textContent = 'No connection. Try again.'; });
     } },
-      h('p', { class: 'note', text: 'Everyone else will need the new passcode the next time they open Mushi.' }),
+      h('p', { class: 'note', text: 'Everyone else will need the new passcode the next time they open the calendar. Their notifications pause until then.' }),
       passField('np1', 'New passcode (8 or more characters)', 'new-password'), passField('np2', 'Type it again', 'new-password'), err,
       h('button', { class: 'btn main wide', type: 'submit', text: 'Change passcode' }),
       h('button', { class: 'btn quiet wide', type: 'button', onclick: closeDlg, text: 'Cancel' })));

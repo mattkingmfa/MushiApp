@@ -184,7 +184,7 @@
     }, function (e) { S.busy = false; toast(e && e.status === 404 ? 'This needs the database update first.' : 'No connection. Try again.'); return false; });
   }
   function fail(code) {
-    if (code === 'bad_pass') { S.pass = null; store('pass', null); gate('enter', 'That passcode no longer works. Enter the new one.'); return; }
+    if (code === 'bad_pass') { S.pass = null; S.shade = null; store('pass', null); store('shade', null); gate('enter', 'That passcode no longer works. Enter the new one.'); return; }
     if (code === 'locked') { toast('Too many wrong passcodes. Wait 15 minutes.'); return; }
     if (code === 'too_many') { toast('That list is full. Delete something first.'); return; }
     if (code === 'gone') { toast('That was already deleted.'); refresh(); return; }
@@ -337,6 +337,7 @@
   function start() {
     var me = parseInt(store('me'), 10);
     S.me = me === 1 || me === 2 ? me : null;
+    S.shade = savedShade(); S.shadeAt = 0; loadShade(0);
     S.tab = location.hash === '#tools' ? 'tools' : 'cal'; S.view = store('view') === 'week' ? 'week' : 'month'; S.week = sunday(today()); S.day = ymd(today()); S.month = new Date(today().getFullYear(), today().getMonth(), 1);
     render();
   }
@@ -356,21 +357,30 @@
       function (e) { gate('error', e && e.status === 404 ? 'The database is not set up yet.' : 'No connection. Check the internet and try again.'); });
   }
 
-  // ---------- which home tonight ----------
-  function homeOn(slot, d) {
-    var hm = member(slot).home;
-    if (!hm || !hm.pattern || !hm.anchor) return null;
-    var a = parse(hm.anchor), n = hm.pattern.length, key = ymd(d);
-    var diff = Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / 86400000);
-    var base = hm.pattern.charAt(((diff % n) + n) % n), ex = hm.exceptions && hm.exceptions[key], which = ex || base;
-    return { which: which, base: base, label: which === 'A' ? hm.a : hm.b };
+  // ---------- day shading: read from a private source, never edited here ----------
+  // The last answer is kept on this device, so the shading stays if the source can't be reached.
+  function goodShade(j) { return !!j && /^\d{4}-\d\d-\d\d$/.test(j.from) && /^[AB-]+$/.test(j.nights); }
+  function savedShade() {
+    try { var j = JSON.parse(store('shade') || 'null'); return goodShade(j) ? j : null; } catch (e) { return null; }
   }
-  function flipHome(day) {
-    var hm = JSON.parse(JSON.stringify(member(S.me).home)), cur = homeOn(S.me, parse(day)), want = cur.which === 'A' ? 'B' : 'A';
-    hm.exceptions = hm.exceptions || {};
-    if (want === cur.base) delete hm.exceptions[day]; else hm.exceptions[day] = want;
-    change('mushi_save_home', { p_slot: S.me, p_home: hm }, 'Changed');
+  function loadShade(minAge) {
+    var now = Date.now();
+    if (!S.pass || now - (S.shadeAt || 0) < minAge) return;
+    S.shadeAt = now;
+    var pass = S.pass;
+    fetch('/api/shade', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pass: pass }), cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (S.pass !== pass || !goodShade(j)) return;
+        j = { from: j.from, nights: j.nights };
+        var next = JSON.stringify(j);
+        if (JSON.stringify(S.shade) === next) return;
+        S.shade = j; store('shade', next); S.shadeNew = true; showShade();
+      }).catch(function () {});
   }
+  // Redraw only when nothing is being typed or read in a pop-up.
+  function showShade() { if (S.shadeNew && S.data && S.me && S.tab === 'cal' && !dlg.open) { S.shadeNew = false; render(); } }
+  dlg.addEventListener('close', function () { setTimeout(showShade, 0); });
 
   // ---------- requests: suggest, agree, suggest another time ----------
   function reqs() { return S.data.requests || []; }
@@ -496,9 +506,13 @@
     return h('div', { class: 'bars' }, out);
   }
 
-  // Day shading: one player's repeating two-colour pattern. Shown as a tint only, with no label.
-  function shadeSlot() { return member(S.me).home ? S.me : other().home ? other().slot : 0; }
-  function shadeOn(d) { var sl = shadeSlot(), hm = sl ? homeOn(sl, d) : null; return hm ? hm.which : ''; }
+  // Shown as a tint only, with no label.
+  function shadeOn(d) {
+    if (!S.shade) return '';
+    var a = parse(S.shade.from), i = Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / 86400000);
+    var w = i >= 0 ? S.shade.nights.charAt(i) : '';
+    return w === 'A' || w === 'B' ? w : '';
+  }
   function shadeClass(d) { var w = shadeOn(d); return w ? ' h' + w : ''; }
   function dayMark(key) {
     var r = reqs().filter(function (x) { return x.status === 'agreed' && x.day === key; })[0];
@@ -619,13 +633,6 @@
     var plans = reqs().filter(function (r) { return r.day === S.day && (r.status === 'pending' || r.status === 'agreed'); });
     function step(n) { var d = addDays(sel, n); S.day = ymd(d); S.week = sunday(d); S.month = new Date(d.getFullYear(), d.getMonth(), 1); S.stay = true; render(); }
 
-    var shade = member(S.me).home && !past ? homeOn(S.me, sel) : null, shadeRow = null;
-    if (shade) shadeRow = h('div', { class: 'shaderow', role: 'group', 'aria-label': 'Day color' }, h('span', { class: 'lab', text: 'Day color' }),
-      ['A', 'B'].map(function (wch) {
-        var on = shade.which === wch;
-        return h('button', { type: 'button', class: 'swatch h' + wch + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', 'aria-label': 'Color ' + (wch === 'A' ? 'one' : 'two'),
-          onclick: on ? null : function () { flipHome(S.day); } });
-      }));
     (S.data.events || []).forEach(function (e) { if (e.day === S.day) chips.push(h('span', { class: 'chip' }, (e.emoji || '⭐') + ' ' + e.title)); });
 
     if (past) verdict = h('div', { class: 'verdict' }, h('span', { class: 'em', text: '🌙' }), h('span', {}, h('b', { text: 'This day is over' })));
@@ -654,7 +661,6 @@
         h('h3', { text: 'The day, side by side' }),
         dayTimeline(sel, free, plans),
         h('p', { class: 'note center', text: 'Tap one of yours to change it.' }),
-        shadeRow,
         past ? null : h('button', { class: 'btn wide', type: 'button', onclick: function () { editBlock(null, S.day); }, text: 'Add a busy time on this day' }),
         h('button', { class: 'btn main wide', type: 'button', onclick: closeDlg, text: 'Done' })));
   }
@@ -789,10 +795,8 @@
         h('button', { class: 'btn', type: 'button', onclick: function () { S.me = null; store('me', null); render(); }, text: 'Switch' }))),
       h('h3', { text: 'Your name and look' }), profile,
       h('h3', { text: 'Free hours' }), hours,
-      me.home ? [h('h3', { text: 'Day shading' }), h('p', { class: 'note', text: 'Your days are shaded in a repeating pattern. To change one day, tap it on the calendar.' }),
-        h('button', { class: 'btn quiet wide', type: 'button', onclick: function () { change('mushi_save_home', { p_slot: S.me, p_home: null }, 'Removed'); }, text: 'Remove day shading' })] : null,
       h('h3', { text: 'This device' }),
-      h('button', { class: 'btn wide', type: 'button', onclick: function () { S.pass = null; S.data = null; S.me = null; store('pass', null); gate('enter'); }, text: 'Lock this device' }),
+      h('button', { class: 'btn wide', type: 'button', onclick: function () { S.pass = null; S.data = null; S.me = null; S.shade = null; store('pass', null); store('shade', null); gate('enter'); }, text: 'Lock this device' }),
       h('button', { class: 'btn wide', type: 'button', onclick: changePass, text: 'Change the passcode' }),
       h('p', { class: 'note', text: 'To put this on your Home Screen: open the browser’s share or menu button and choose Add to Home Screen.' }));
   }
@@ -1014,8 +1018,8 @@
   }
 
   // ---------- keep fresh ----------
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(true); });
-  setInterval(function () { if (!document.hidden) refresh(true); }, 45000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { refresh(true); loadShade(60000); } });
+  setInterval(function () { if (!document.hidden) { refresh(true); loadShade(600000); } }, 45000);
 
   boot();
 })();
